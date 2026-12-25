@@ -242,6 +242,17 @@ impl<'a> Draw<'a> {
         }
     }
 
+    /// Colours that flow into each other from left to right.
+    pub fn across(&self, area: Rect, colors: &[Color]) {
+        if self.unseen(area) { return; }
+        let stops: Vec<D2D1_GRADIENT_STOP> = colors.iter().enumerate().map(|(n, c)| D2D1_GRADIENT_STOP { position: n as f32 / (colors.len() - 1) as f32, color: c.d2d() }).collect();
+        unsafe {
+            let made = self.context.cast::<ID2D1RenderTarget>().and_then(|t| t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP))
+                .and_then(|stops| self.context.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: area.x, Y: 0.0 }, endPoint: Vector2 { X: area.right(), Y: 0.0 } }, None, &stops));
+            if let Ok(brush) = made { self.context.FillRectangle(&f(self.snapped(area)), &brush); }
+        }
+    }
+
     /// Draws inside of the area and lets the picture fade at its upper and lower edge (or left and right, with `across`).
     pub fn faded(&self, area: Rect, before: f32, after: f32, across: bool, paint: impl FnOnce()) {
         if self.unseen(area) { return self.clipped(area, paint); }

@@ -38,8 +38,10 @@ use windows::core::Result;
 
 mod away;
 mod edit;
+mod hide;
 mod install;
 mod line;
+mod paint;
 mod social;
 mod soft;
 mod start;
@@ -71,7 +73,7 @@ const WHEEL: f32 = 91.0; // units for one step of the wheel, as in Chromium
 type Reply<T> = std::result::Result<T, ApiError>;
 
 pub struct App {
-    pub window: HWND, assets: Assets, pub layers: Layers, theme: Theme, pub state: State, zoom: f32, pub dirty: bool,
+    pub window: HWND, pub hidden: bool, pub taskbar: u32, /* in the tray; the message that the taskbar was made anew */ assets: Assets, pub layers: Layers, theme: Theme, pub state: State, zoom: f32, pub dirty: bool,
     inbox: Receiver<Event>, post: Post, files: Pool, net: Pool, player: Pool, writer: Pool, edits: HashMap<String, edit::Edits>, wish: Arc<AtomicUsize>, louder: Arc<AtomicUsize>, left: Vec<String>, checks: Arc<AtomicUsize>, checked: Instant, sure: Option<Instant>, begun: bool, play_when: Option<String>, taken: String, // what was copied last and is used already play_when: a mix that is still being made and plays then; begun: a song was started on the other device and is not heard yet; when Spotify itself has last named the song that is shown
     agent: ureq::Agent, demo: Option<Arc<Vec<u8>>>,
     sharing: Option<Vec<String>>, showing: bool, carrying: bool, todo: bool, ids: HashMap<PathBuf, String>, wanted_file: Option<(String, String)>, carried: Option<std::collections::BTreeMap<PathBuf, bool>>, elsewhere: Option<Now>, social: Pool, friends_key: String, told: Option<crate::friends::Told>, telling: bool, row_told: Option<crate::friends::Row>, rowing: bool, row_wait: Option<Instant>, watching: Option<Arc<AtomicBool>>, // what the friends know; whether they are told something just now; ends the connection to them
@@ -83,6 +85,7 @@ pub struct App {
     panel: Option<Panel>, discord: Discord, offline: bool, gave_up: bool, changed: Vec<String>, liked_name: String, liked: Option<(Instant, Option<HashSet<String>>)>,
     file: Option<FileSound>, file_number: usize, faded: bool,
     glass: [Vec<Rect>; 2], gleam: bool, // where the light follows the mouse, in the window and on the sheets; whether the mouse has moved there
+    helping: bool, pub beside: Option<window::Stand>, led: bool, // the user is led through Spotify's site; how the window stood before; Spotify was opened for the last step
     fields: Vec<ui::Written>, selecting: bool, doubled: Option<Instant>, caret: Option<(Field, Input)>, in_front: bool,
     before: Option<u32>, trial: Option<Cut>, grab: Option<Grab>, pub grip: Option<(f32, f32)>, marked: Option<u32>, ear: Option<listen::Ear>, parts_known: bool, wave_known: bool, trail: Vec<Track>, own: Own,
     below: (usize, usize), over: bool, view: (bool, bool), awake: bool, fade: Option<soft::Fade>, past: Vec<String>, anchor: Option<usize>, held: Option<((f32, f32), Action)>, done: Vec<edit::Done>, pending: Option<edit::Removal>, pulse: Option<Pulse>, looked: Option<(Instant, bool)>, // how much of what can be pressed is not on a sheet; whether only the sheets have to be drawn; which view was seen; whether something moved in the picture before
@@ -113,7 +116,7 @@ impl App {
         state.mouse = (-1.0, -1.0);
         let device = std::fs::read_to_string(folder.join("soloist/data/.device_id")).unwrap_or_default().trim().to_string();
         let now = Instant::now();
-        let mut app = App { window, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
+        let mut app = App { window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
             scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
@@ -191,14 +194,15 @@ impl App {
         }
         self.tell_friends();
         self.tell_row();
+        self.tell_tray();
         let Some(panel) = &mut self.panel else { return };
         let (store, now) = (&self.store, &self.state.now);
         let has = now.track.as_ref().is_some_and(|t| self.disc.faces[1].as_ref().is_some_and(|f| f.picture == t.cover_large)); // it is on the disc, so it is on the disk
         let _ = panel.show(now, self.active || self.file.is_some() || self.start_uri.is_some() || !now.playing, |address| store.bytes("pictures", address), has);
     }
 
-    /// Whether the window is only a button on the taskbar. Windows makes it 160 pixels wide then, where nothing has room.
-    fn folded(&self) -> bool { unsafe { IsIconic(self.window).as_bool() } }
+    /// Whether the window is put away, or only a button on the taskbar. Windows makes it 160 pixels wide then, where nothing has room.
+    fn folded(&self) -> bool { self.hidden || unsafe { IsIconic(self.window).as_bool() } }
 
     pub fn draw(&mut self) -> Result<()> {
         if self.folded() {
@@ -224,6 +228,7 @@ impl App {
 
     fn draw_once(&mut self) -> Result<()> {
         self.dirty = false;
+        if self.help() { let _ = self.place(); return Ok(()); }
         self.watch_caret();
         self.state.now_ms = sky::now_ms() as u64;
         self.words()?;
@@ -358,7 +363,7 @@ impl App {
     /// Which parts of the window show something else than in the picture before, and how they change.
     fn shifts(&mut self) -> Vec<(usize, Shift)> {
         let s = &self.state;
-        let filled = match &s.page { Page::List(uri) => format!("{} {:?} {:?}", s.lists.contains_key(uri), s.order, s.columns), Page::Home => format!("{} {} {} {} {} {}", s.circle.songs(), s.cards.is_empty(), s.recent.is_empty(), s.shelves.heard.len(), s.shelves.artists.len(), s.shelves.albums.len()), Page::Search => s.found.words.clone(), Page::Artist(uri) => s.artists.contains_key(uri).to_string(), Page::Setup => format!("{:?}", s.setup.tab), Page::Profile => format!("{} {} {} {} {}", s.span, s.tops[s.span].is_some(), s.circle.on, s.circle.code.is_empty(), s.circle.songs()) };
+        let filled = match &s.page { Page::List(uri) => format!("{} {:?} {:?}", s.lists.contains_key(uri), s.order, s.columns), Page::Home => format!("{} {} {} {} {} {}", s.circle.songs(), s.cards.is_empty(), s.recent.is_empty(), s.shelves.heard.len(), s.shelves.artists.len(), s.shelves.albums.len()), Page::Search => s.found.words.clone(), Page::Artist(uri) => s.artists.contains_key(uri).to_string(), Page::Setup => format!("{:?} {}", s.setup.tab, s.setup.paint.is_some()), Page::Profile => format!("{} {} {} {} {}", s.span, s.tops[s.span].is_some(), s.circle.on, s.circle.code.is_empty(), s.circle.songs()) };
         let words = match s.lyrics { _ if s.takes() => 9, Lyrics::None => 0, Lyrics::Loading => 1, Lyrics::Missing => 2, _ => 3 };
         let new = Seen { cinema: s.cinema, mini: (s.mini, s.strip), theme: self.theme.clone(), english: crate::words::english(), page: s.page.clone(), filled, step: s.step(), start: (s.starting(), s.hello.is_some()), song: s.now.track.as_ref().map_or(String::new(), |t| t.uri.clone()), next: s.next.as_ref().map_or(String::new(), |t| t.uri.clone()),
             side: (s.side, s.lyrics_folded, words), buttons: (s.now.playing, s.now.shuffle, s.now.repeat, s.now.saved, s.now.volume == 0) };
@@ -647,7 +652,7 @@ impl App {
         let ((x, y), radius) = player::seat(&self.state);
         let scale = self.scale();
         unsafe {
-            !IsIconic(self.window).as_bool() && (self.demo.is_some() || [(0.0, 0.0), (0.7, 0.7), (-0.7, -0.7)].iter().any(|(by_x, by_y)| {
+            !self.folded() && (self.demo.is_some() || [(0.0, 0.0), (0.7, 0.7), (-0.7, -0.7)].iter().any(|(by_x, by_y)| {
                 let mut at = POINT { x: ((x + by_x * radius) * scale) as i32, y: ((y + by_y * radius) * scale) as i32 };
                 let _ = windows::Win32::Graphics::Gdi::ClientToScreen(self.window, &mut at);
                 GetAncestor(WindowFromPoint(at), GA_ROOT) == self.window
@@ -686,6 +691,7 @@ impl App {
     }
 
     fn read_theme(&mut self) {
+        if self.state.setup.paint.is_some() { return; } // it is seen while it is painted
         let name = self.settings.theme.clone();
         match std::fs::read_to_string(self.folder.join("themes").join(format!("{name}.ini"))).map_err(|_| tr!("файла нет", "file not found").to_string()).and_then(|t| Theme::parse(&t)) {
             Ok(theme) if theme != self.theme => { self.theme = theme; self.dirty = true; let _ = self.place(); }
@@ -698,7 +704,7 @@ impl App {
     pub fn tick(&mut self) {
         self.state.now_ms = sky::now_ms() as u64;
         let at = self.state.position();
-        if unsafe { IsIconic(self.window).as_bool() } {} // nobody sees it
+        if self.folded() {} // nobody sees it
         else if self.state.busy { self.dirty = true; }
         else if !self.dirty {
             // what was heard meanwhile comes into the picture of the song
@@ -949,7 +955,7 @@ impl App {
                     self.find_next();
                 }
                 Event::SignedIn(Ok(false)) => {} // the user has begun anew
-                Event::SignedIn(Ok(true)) => { (self.state.signed_in, self.state.refused) = (true, false); self.stop_watching(); self.raise(); self.wait_for_spotify(); self.settings.client = self.state.typed(Field::Client).trim().to_string(); self.keep_settings(); self.account(); self.fetched.remove("shelves"); let page = self.state.page.clone(); self.show(page); }
+                Event::SignedIn(Ok(true)) => { (self.state.signed_in, self.state.refused) = (true, false); self.stop_watching(); self.raise(); self.wait_for_spotify(); self.to_spotify(); self.settings.client = self.state.typed(Field::Client).trim().to_string(); self.keep_settings(); self.account(); self.fetched.remove("shelves"); let page = self.state.page.clone(); self.show(page); }
                 Event::Picked(field, path) => self.picked(field, path),
                 Event::Installed(result) => self.installed(result),
                 Event::Taken(taken, list) => self.taken(taken, list),
@@ -1170,7 +1176,7 @@ impl App {
             Heard::Auth { signed_in, active } => {
                 self.set_active(active);
                 let before = std::mem::replace(&mut self.state.unpaired, !signed_in && self.state.first);
-                if self.state.unpaired && !before { self.wait_for_spotify(); }
+                if self.state.unpaired && !before { self.wait_for_spotify(); self.to_spotify(); }
                 // right after the start Soloist is not signed in for a second
                 unsafe { if signed_in { let _ = KillTimer(Some(self.window), JOIN); } else if !self.state.first { SetTimer(Some(self.window), JOIN, 10_000, None); } }
             }
@@ -1845,6 +1851,10 @@ impl App {
                 self.settings.fade = (part(area, true) * FADE as f32 / 100.0).round() as u16 * 100;
                 self.state.setup.fade = self.settings.fade;
             },
+            Bar::Hue | Bar::Shade => if let Some(area) = self.state.hits.iter().find(|h| h.1 == Action::Slide(bar)).map(|h| h.0.grow(-ui::setup::REACH)) {
+                let at = (part(area, true), part(area, false));
+                self.color(bar, at);
+            },
             Bar::Volume => { let v = (part(player::volume(&self.state), true) * 100.0).round() as u8; self.volume(v); }
             Bar::Side => { self.touched = Some(Instant::now()); let to = part(ui::side::track(ui::side::lyrics_area(&self.state)), false) * self.side_end(); if self.reading() { return self.read(to, true); } self.side_to = to; self.state.side_scroll = to; }
         }
@@ -1866,7 +1876,7 @@ impl App {
             // the third press selects everything, as in a browser
             let third = self.doubled.take().is_some_and(|t| t.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
             self.pressed = None;
-            if self.state.focus != Some(field) { self.act(Action::Focus(field)); }
+            if self.state.focus != Some(field) { self.act(Action::Focus(field)); if field == Field::Hex { return; } } // the whole colour is chosen: another one is put in at once
             if !third { self.selecting = true; self.point_at(field, unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0); } else { self.act(Action::Focus(field)); }
             return;
         }
@@ -1895,7 +1905,7 @@ impl App {
     pub fn release(&mut self) {
         if self.grip.take().is_some() || std::mem::take(&mut self.selecting) || self.let_go() { return; }
         if let Some(grab) = self.grab.take() { if let Grab::Click(ms) = grab { self.click_wave(ms); } return; }
-        if let Some(bar) = self.drag.take() { match bar { Bar::Progress => { let ms = self.state.now.position.ms; self.seek(ms); } Bar::Fade => self.keep_settings(), _ => {} } return; }
+        if let Some(bar) = self.drag.take() { match bar { Bar::Progress => { let ms = self.state.now.position.ms; self.seek(ms); } Bar::Fade => self.keep_settings(), Bar::Hue | Bar::Shade => self.painted(), _ => {} } return; }
         if let Some(action) = self.pressed.take() && action != Action::Columns && self.under().as_ref() == Some(&action) {
             if let Action::Row(n) = action { self.choose_row(n, false, false) } else { self.act(action) }
         }
@@ -2147,7 +2157,9 @@ impl App {
                 self.say(&trf!("Переключаю на «{name}»", "Switching to \"{name}\""));
             }
 
-            Action::SetTheme(name) => { self.settings.theme = name; self.read_theme(); self.fill_setup(); self.keep_settings(); }
+            Action::Paint | Action::NewTheme | Action::PaintPart(_) | Action::PaintStars | Action::PaintDone | Action::PaintBack | Action::DropTheme(_) => self.paint(action),
+            Action::CopyWords(words) => { system::copy(words); self.say(tr!("Скопировано", "Copied")); }
+            Action::SetTheme(name) => { self.state.setup.paint = None; self.settings.theme = name; self.read_theme(); self.fill_setup(); self.keep_settings(); }
             Action::Language => { self.settings.english ^= true; crate::words::choose(self.settings.english); self.hush(); self.keep_settings(); }
             Action::SetQuality(quality) => if quality != self.settings.quality {
                 self.settings.quality = quality;
@@ -2202,11 +2214,14 @@ impl App {
             Action::OpenSpotify => if let Some(app) = crate::setup::spotify_app() { system::open(&app); },
             Action::Dashboard => self.open_site(),
             Action::SkipHello => if let Some(at) = &mut self.state.hello { *at = at.max(ui::hello::LAST); },
-            Action::HaveIt => { self.watch_copies(); self.taken.clear(); self.take_copied(false); }
+            Action::HaveIt => { self.state.have = true; self.watch_copies(); self.taken.clear(); self.take_copied(false); }
             Action::Invite => self.invite(),
 
             Action::Minimize => unsafe { let _ = ShowWindow(self.window, SW_MINIMIZE); },
             Action::Maximize => unsafe { let _ = ShowWindow(self.window, if IsZoomed(self.window).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); },
+            Action::Close if self.vanish() => {}
+            Action::Appear => { self.appear(); }
+            Action::Tray => { self.settings.tray = !self.settings.tray; self.fill_setup(); self.keep_settings(); }
             Action::Close | Action::Quit => unsafe { let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)); },
             Action::FullScreen => self.full_screen(),
             Action::Mini => { let on = !self.state.mini; self.shape(on, on) }
@@ -2299,7 +2314,7 @@ impl App {
                 (TAB, ..) if self.state.editing.is_some() => self.state.focus = Some(if field == Field::Song { Field::Singer } else { Field::Song }),
                 (TAB, ..) if self.state.dialog => self.state.focus = Some(if field == Field::Name { Field::About } else { Field::Name }),
                 (TAB, ..) if self.state.install.is_some() => self.state.focus = Some(if field == Field::Place { Field::Cache } else { Field::Place }),
-                (ENTER, ..) => match field { Field::Place | Field::Cache => self.act(Action::PutHere), Field::Quick => { let n = self.state.finder.as_ref().map_or(0, |f| f.at); self.quick_take(n) } Field::Search => self.search(), Field::Client => self.act(Action::SignIn), Field::Friend => self.act(Action::AddFriend), Field::Key => self.act(Action::SaveKey), Field::Name | Field::About => self.act(Action::SaveDetails), Field::Song | Field::Singer => self.act(Action::SaveSong), Field::Find => self.state.focus = None },
+                (ENTER, ..) => match field { Field::Theme | Field::Hex => { self.name_theme(); self.state.focus = None; } Field::Place | Field::Cache => self.act(Action::PutHere), Field::Quick => { let n = self.state.finder.as_ref().map_or(0, |f| f.at); self.quick_take(n) } Field::Search => self.search(), Field::Client => self.act(Action::SignIn), Field::Friend => self.act(Action::AddFriend), Field::Key => self.act(Action::SaveKey), Field::Name | Field::About => self.act(Action::SaveDetails), Field::Song | Field::Singer => self.act(Action::SaveSong), Field::Find => self.state.focus = None },
                 (ESCAPE, ..) => { if field == Field::Find { self.state.inputs.remove(&field); self.order_rows(); } self.state.focus = None; self.state.dialog = false; (self.state.editing, self.state.finder) = (None, None); return true; }
                 _ => return false,
             }
@@ -2366,6 +2381,7 @@ impl App {
         match field {
             Field::Find => { self.order_rows(); (self.scroll_to, self.frame) = (self.scroll_to.min(self.page_end()), Instant::now()); }
             Field::Quick => self.quick_typed(),
+            Field::Hex => self.hex_typed(),
             Field::Search => unsafe { SetTimer(Some(self.window), TYPED, 400, None); },
             _ => {}
         }
@@ -2379,12 +2395,13 @@ impl App {
     /// Remembers everything and gives the sound back, to be ended outside of the window's work.
     pub fn end(&mut self) -> Option<Sound> {
         self.sound.as_ref()?;
+        if std::mem::take(&mut self.hidden) { crate::tray::hide(self.window); }
         self.keep_last();
         self.all_told();
         self.file = None;
         unsafe {
             let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-            if self.full.is_none() && self.before_mini.is_none() && GetWindowPlacement(self.window, &mut place).is_ok() {
+            if self.full.is_none() && self.before_mini.is_none() && self.beside.is_none() && GetWindowPlacement(self.window, &mut place).is_ok() {
                 let mut r = place.rcNormalPosition;
                 self.settings.maximized = IsZoomed(self.window).as_bool();
                 if !self.settings.maximized && !IsIconic(self.window).as_bool() { let _ = GetWindowRect(self.window, &mut r); }

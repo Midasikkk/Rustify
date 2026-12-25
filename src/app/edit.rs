@@ -4,7 +4,7 @@ use crate::order::{self, Move};
 use crate::web_api::revision;
 
 /// What Ctrl+Z brings back.
-pub enum Done { Taken(Removal), Moved(String, Vec<Move>), Cuts(String, Vec<Cut>) }
+pub enum Done { Taken(Removal), Moved(String, Vec<Move>), Cuts(String, Vec<Cut>), Theme(String, Theme) }
 
 /// Songs that were taken out of a list: where they stood, and what the own files were before. `twice`: a copy of the same song stays, and at which place.
 #[derive(Clone)]
@@ -140,6 +140,7 @@ impl App {
     pub(super) fn undo(&mut self) {
         match self.done.pop() {
             None => self.say(tr!("Отменять нечего", "Nothing to undo")),
+            Some(Done::Theme(name, theme)) => { self.keep_theme(&name, &theme); self.act(Action::SetTheme(name)); self.say(tr!("Тема снова на месте", "The theme is back")); }
             Some(Done::Cuts(song, cuts)) => {
                 self.trial = None;
                 self.store.keep("cuts", &song, &cuts);

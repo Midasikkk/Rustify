@@ -145,6 +145,8 @@ pub fn refresh(home: &Path) -> std::io::Result<()> {
     std::fs::write(mark, MINE)
 }
 
+/// Whether a theme comes with the program: a new version writes it anew.
+pub fn is_ours(theme: &str) -> bool { THEMES.iter().any(|t| t.0 == theme) }
 fn write_themes(home: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(home.join("themes"))?;
     for (name, text) in THEMES { std::fs::write(home.join("themes").join(name).with_extension("ini"), text)?; }

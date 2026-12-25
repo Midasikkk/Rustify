@@ -4,6 +4,7 @@ use crate::setup::is_client;
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
 
 const HOST: &str = "https://developer.spotify.com";
+const HELP: (f32, f32) = (470.0, 700.0); // the small window beside the browser
 const SITE: &str = "https://developer.spotify.com/dashboard/";
 
 /// Whether it can be a key: Spotify does not say how one looks.
@@ -20,6 +21,7 @@ fn is_new(words: &str, before: &str, field: &str, value: &str, copied: bool) -> 
 impl App {
     /// Opens the page that belongs to the step.
     pub(super) fn open_site(&mut self) {
+        (self.helping, self.state.have) = (true, false);
         if !self.state.no_key { system::copy(crate::web_api::REDIRECT); }
         self.watch_copies();
         system::open(&format!("{SITE}{}", if self.state.no_key { "soloist" } else { "create" }));
@@ -67,12 +69,34 @@ impl App {
     /// The sound has its key. With the invitation of a friend the browser opens at once, only to agree.
     pub(super) fn after_key(&mut self) {
         self.stop_watching();
-        if !self.state.signed_in && is_client(self.state.typed(Field::Client).trim()) { self.act(Action::SignIn); } else { self.raise(); }
+        if !self.state.signed_in && is_client(self.state.typed(Field::Client).trim()) { self.act(Action::SignIn); }
+        else if !self.state.signed_in && self.helping { self.open_site(); } // the browser is still in front: it goes on there
+        else { self.raise(); }
     }
+
+    /// While the user is busy on Spotify's site the window is small, in the corner and above the browser: what to do there stays in sight. After the last step it stands as before. True if it was moved just now.
+    pub(super) fn help(&mut self) -> bool {
+        let wanted = self.helping && self.state.starting();
+        if wanted == self.beside.is_some() { return false; }
+        self.state.width = 0.0; // draw anew
+        unsafe {
+            if wanted {
+                let (free, grown) = (window::screen_of(self.window, true), |units: f32| (units * self.scale()).round() as i32);
+                let (wide, high, edge) = (grown(HELP.0), grown(HELP.1).min(free.bottom - free.top), grown(12.0));
+                self.beside = Some(window::stand(self.window));
+                window::put(self.window, RECT { left: free.right - wide - edge, top: (free.bottom - high - edge).max(free.top), right: free.right - edge, bottom: (free.bottom - edge).max(free.top + high) });
+            } else if let Some(old) = self.beside.take() { self.helping = false; window::put_back(self.window, old); }
+            for order in [Some(HWND_NOTOPMOST), wanted.then_some(HWND_TOPMOST)].into_iter().flatten() { let _ = SetWindowPos(self.window, Some(order), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }
+        }
+        true
+    }
+
+    /// The last step is done in Spotify itself: it opens by itself, once.
+    pub(super) fn to_spotify(&mut self) { if self.helping && self.state.signed_in && self.state.unpaired && !std::mem::replace(&mut self.led, true) { self.act(Action::OpenSpotify); } }
 
     /// Brings the window above the browser. Windows does not let a program take the keyboard from another one.
     pub(super) fn raise(&self) {
-        if self.demo.is_some() || self.state.mini || !self.state.first { return; }
+        if self.demo.is_some() || self.state.mini || !self.state.first || self.beside.is_some() { return; }
         unsafe {
             if IsIconic(self.window).as_bool() { let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE); }
             for order in [HWND_TOPMOST, HWND_NOTOPMOST] { let _ = SetWindowPos(self.window, Some(order), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }

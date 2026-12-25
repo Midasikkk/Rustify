@@ -274,7 +274,10 @@ pub fn update(ui: &Ui) {
 }
 
 /// What stands under the lines of a step.
-enum Part<'a> { Big(&'a str, Action), Small(&'a str, Action), Wanted(Field, &'a str), Picture, Note(&'a str) }
+enum Part<'a> { Big(&'a str, Action), Small(&'a str, Action), Wanted(Field, &'a str), Picture, Form, Note(&'a str) }
+
+/// The form for a new app on Spotify's site, with the names it has there. Without words: a tick is put there.
+const FORM: [(&str, &str); 4] = [("App name", "Rustify"), ("App description", "Music"), ("Redirect URIs", crate::web_api::REDIRECT), ("Web API", "")];
 
 /// A step of the first start: its name, and in a few words what to do, one line for each. Nobody reads more. It stands in the middle of the window; after the first start, beside the player.
 fn step(ui: &Ui, number: u8, title: &str, lines: &[&str], parts: &[Part]) {
@@ -284,7 +287,7 @@ fn step(ui: &Ui, number: u8, title: &str, lines: &[&str], parts: &[Part]) {
     let side = if first { Align::Center } else { Align::Left };
     let clear = ui.text().fade(0.0);
     let line = |words: &str, y: f32, color: Color| d.paragraph(words, BODY, 21.0, left + 42.0, y, wide - 42.0, color);
-    let high = |part: &Part| match part { Part::Big(..) => 64.0, Part::Small(..) => 52.0, Part::Wanted(..) => 62.0, Part::Picture => 92.0, Part::Note(words) => d.paragraph(words, BODY, 21.0, left, 0.0, wide, clear) + 20.0 };
+    let high = |part: &Part| match part { Part::Big(..) => 64.0, Part::Small(..) => 52.0, Part::Wanted(..) => 62.0, Part::Picture => 92.0, Part::Form => FORM.len() as f32 * 38.0 + 24.0, Part::Note(words) => d.paragraph(words, BODY, 21.0, left, 0.0, wide, clear) + 20.0 };
     let all = 100.0 + lines.iter().map(|words| line(words, 0.0, clear) + 19.0).sum::<f32>() + parts.iter().map(high).sum::<f32>();
     let mut y = if first { d.snap(((ui.s.height - all) / 2.0).max(TOP + 8.0)) } else { 92.0 };
     if ui.s.first { d.text_at(&trf!("Шаг {number} из 3", "Step {number} of 3"), BODY, rect(left, y, wide, 22.0), ui.dim(), side); }
@@ -317,6 +320,20 @@ fn step(ui: &Ui, number: u8, title: &str, lines: &[&str], parts: &[Part]) {
                 d.icon("devices16", (area.x + 48.0, middle), 24.0, ui.accent());
                 d.icon("computer24", (area.x + 128.0, middle), 24.0, ui.text());
                 d.text("Rustify", BODY_BOLD, rect(area.x + 152.0, middle - 12.0, 200.0, 24.0), ui.text());
+            }
+            Part::Form => {
+                // the form on the site with what belongs into it; a press copies
+                d.fill(rect(left, y, wide, FORM.len() as f32 * 38.0 + 8.0), 8.0, ui.text().fade(0.08));
+                for (n, (name, value)) in FORM.into_iter().enumerate() {
+                    let area = rect(left + 4.0, y + 4.0 + n as f32 * 38.0, wide - 8.0, 38.0);
+                    d.text(name, BODY, rect(area.x + 12.0, area.y, 116.0, area.h), ui.dim());
+                    if value.is_empty() { d.icon("check16", (area.x + 142.0, area.center().1), 16.0, ui.accent()); continue; }
+                    let action = Action::CopyWords(value);
+                    ui.glass(area, 6.0, &action);
+                    d.text(value, BODY_BOLD, rect(area.x + 134.0, area.y, area.w - 170.0, area.h), ui.text());
+                    d.icon("link16", (area.right() - 20.0, area.center().1), 16.0, ui.lit(&action));
+                    ui.hit(area, action);
+                }
             }
             Part::Note(words) => { d.paragraph(words, BODY, 21.0, left, y, wide, ui.dim()); }
         }
@@ -355,13 +372,21 @@ pub fn welcome(ui: &Ui) {
     if ui.s.typed(Field::Client).trim().len() == 32 {
         return step(ui, 2, title, &[tr!("Откроется браузер, нажми там «Принимаю»", "The browser opens, press \"Agree\" there"), tr!("Готово, дальше Rustify сам", "Done, Rustify does the rest")], &[Part::Big(tr!("Войти", "Log in"), Action::SignIn)]);
     }
+    if ui.s.site && ui.s.have {
+        return step(ui, 2, title, &[tr!("Скопируй Client ID своего приложения, дальше Rustify сам", "Copy the Client ID of your app, Rustify does the rest")], &[Part::Wanted(Field::Client, tr!("Жду, пока ты скопируешь Client ID", "Waiting for you to copy the Client ID")), Part::Big(tr!("Создать новое приложение", "Create a new app"), Action::Dashboard)]);
+    }
+    if ui.s.site {
+        let lines = [
+            tr!("Впиши на сайте то, что ниже. Адрес уже скопирован: Ctrl+V и кнопка Add", "Fill in the form on the site as below. The address is already copied: Ctrl+V and the Add button"),
+            tr!("Нажми Save и скопируй Client ID, дальше Rustify сам", "Press Save and copy the Client ID, Rustify does the rest"),
+        ];
+        return step(ui, 2, title, &lines, &[Part::Form, Part::Wanted(Field::Client, tr!("Жду, пока ты скопируешь Client ID", "Waiting for you to copy the Client ID")), Part::Big(tr!("Открыть сайт ещё раз", "Open the site again"), Action::Dashboard)]);
+    }
     let lines = [
-        tr!("Открой сайт и создай приложение, название любое", "Open the site and create an app, any name will do"),
-        tr!("В поле Redirect URIs нажми Ctrl+V, адрес уже скопирован", "In the Redirect URIs field press Ctrl+V, the address is already copied"),
+        tr!("Открой сайт и создай там приложение, что вписать, я покажу", "Open the site and create an app there, you will see what to fill in"),
         tr!("Скопируй Client ID, дальше Rustify сам", "Copy the Client ID, Rustify does the rest"),
     ];
-    let parts = if ui.s.site { [Part::Wanted(Field::Client, tr!("Жду, пока ты скопируешь Client ID", "Waiting for you to copy the Client ID")), Part::Big(tr!("Открыть сайт ещё раз", "Open the site again"), Action::Dashboard)] }
-        else { [Part::Big(tr!("Открыть сайт", "Open the site"), Action::Dashboard), Part::Small(tr!("Client ID уже есть", "I have a Client ID"), Action::HaveIt)] };
+    let parts = [Part::Big(tr!("Открыть сайт", "Open the site"), Action::Dashboard), Part::Small(tr!("Client ID уже есть", "I have a Client ID"), Action::HaveIt)];
     step(ui, 2, title, &lines, &parts);
 }
 

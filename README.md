@@ -26,7 +26,8 @@ A lightweight Spotify client for Windows. Written in Rust with no browser inside
 - "Listening to Rustify" status in Discord, for your own files only or for all music
 - Hotkeys that work over games, pause with a fade, a narrow always-on-top player
 - English and Russian, switched with one button at the top
-- Seven themes. Make your own in a plain text file, colors change as soon as you save it
+- Seven themes and an editor for your own: the whole window changes while you pick a color
+- The cross minimizes to the tray and the music goes on, this can be switched off
 
 ![Full screen](assets/screens/cinema.png)
 
@@ -42,10 +43,10 @@ A lightweight Spotify client for Windows. Written in Rust with no browser inside
 ## Installation
 
 1. Download [Rustify-Setup.exe](https://github.com/Midasikkk/Rustify/releases/latest/download/Rustify-Setup.exe) and run it. The program is not signed, so Windows may show a warning: "More info" → "Run anyway". The install window lets you choose the program folder, where cached music is kept, a desktop shortcut and starting with Windows
-2. Press "Open the site", create a Soloist key, copy it and come back: Rustify fills it in by itself. The key stays on your computer
-3. If you installed Rustify from a friend's invitation file, just agree to the login in the browser. If not, press "Open the site" and create an app: any name, and in the Redirect URIs field paste `http://127.0.0.1:8989/login` (already copied). Copy its Client ID and come back, the login starts by itself
+2. Press "Open the site", create a Soloist key and copy it: Rustify stays in the corner above the browser and fills it in by itself. The key stays on your computer
+3. If you installed Rustify from a friend's invitation file, just agree to the login in the browser. If not, the page for a new app opens by itself: Rustify shows what to fill in, the main thing is `http://127.0.0.1:8989/login` in the Redirect URIs field (already copied). Copy the Client ID, the login starts by itself
    You can invite a friend in the settings, on the "App" tab: Rustify makes a file for them and opens the page where you add the email of their Spotify. Spotify allows up to five people for one app
-4. Open Spotify on this computer or on a phone in the same network, press the devices icon and choose Rustify. You only do this once: this is how Spotify lets Rustify play music
+4. Spotify on this computer opens by itself. There or in Spotify on a phone in the same network, press the devices icon and choose Rustify. You only do this once: this is how Spotify lets Rustify play music
 
 When a new version is out, a red line "Update available" appears at the top. Click it to see in a few lines what's new; press "Install" and Rustify updates itself. You can uninstall it like any other program, in Windows "Apps".
 

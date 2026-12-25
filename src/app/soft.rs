@@ -97,7 +97,7 @@ impl App {
             .filter_map(|f| Some((f.file_name().to_str()?.strip_suffix(".ini")?.to_string(), Theme::parse(&std::fs::read_to_string(f.path()).ok()?).ok()?))).collect();
         themes.sort_by(|a, b| a.0.cmp(&b.0));
         let setup = &mut self.state.setup;
-        (setup.quality, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.discord_all, setup.start) = (self.settings.quality, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.discord_all, self.settings.start.clone());
+        (setup.quality, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
         self.dirty = true;
     }
 

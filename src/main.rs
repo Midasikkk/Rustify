@@ -31,6 +31,7 @@ mod store;
 mod surface;
 mod system;
 mod theme;
+mod tray;
 mod update;
 mod ui;
 mod verses;
@@ -63,7 +64,11 @@ fn only_one() -> bool {
         let Ok(mutex) = CreateMutexW(None, false, &HSTRING::from(format!("Local\\{}", system::name()))) else { return true };
         for _ in 0..125 {
             if matches!(WaitForSingleObject(mutex, 200), WAIT_OBJECT_0 | WAIT_ABANDONED) { return true; } // it is held until the end of the program
-            if let Ok(first) = FindWindowW(&HSTRING::from(system::name()), None) && IsWindowVisible(first).as_bool() {
+            if let Ok(first) = FindWindowW(&HSTRING::from(system::name()), None) {
+                // it can be put away to the tray; one that is just closing does not answer
+                let mut there = 0;
+                SendMessageTimeoutW(first, tray::SHOW, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, Some(&mut there));
+                if there != 1 && !IsWindowVisible(first).as_bool() { continue; }
                 if IsIconic(first).as_bool() { let _ = ShowWindow(first, SW_RESTORE); }
                 let _ = SetForegroundWindow(first);
                 return false;
@@ -102,7 +107,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
                 usual()
             }
             WM_GETMINMAXINFO => {
-                if let Some((scale, mini, strip)) = with(|app| (app.scale(), app.state.mini, app.state.strip)).filter(|_| with(|app| app.state.install.is_none()) == Some(true)) { (*(b.0 as *mut MINMAXINFO)).ptMinTrackSize = if strip { POINT { x: 100, y: 40 } } else { POINT { x: (if mini { 340.0 } else { 800.0 } * scale) as i32, y: (440.0 * scale) as i32 } }; }
+                if let Some((scale, mini, strip)) = with(|app| (app.scale(), app.state.mini || app.beside.is_some(), app.state.strip)).filter(|_| with(|app| app.state.install.is_none()) == Some(true)) { (*(b.0 as *mut MINMAXINFO)).ptMinTrackSize = if strip { POINT { x: 100, y: 40 } } else { POINT { x: (if mini { 340.0 } else { 800.0 } * scale) as i32, y: (440.0 * scale) as i32 } }; }
                 DONE
             }
             WM_MOVING => { with(|app| if app.state.strip { let place = &mut *(b.0 as *mut RECT); *place = window::snap(*place, window::screen_of(window, true), 24); }); LRESULT(1) }
@@ -161,7 +166,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
             WM_CHAR => { with(|app| app.letter(a.0 as u16)); DONE }
             WM_TIMER => {
                 with(|app| match a.0 {
-                    app::SKY => if app.layers.lost() { app.dirty = true } else { let _ = app.layers.sky.fly(&app.layers.composition); let _ = app.layers.commit(); }
+                    app::SKY => if app.hidden {} else if app.layers.lost() { app.dirty = true } else { let _ = app.layers.sky.fly(&app.layers.composition); let _ = app.layers.commit(); }
                     app::TICK => app.tick(),
                     app::MESSAGE => app.hush(),
                     app::JOIN => app.join(),
@@ -190,6 +195,21 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
             WM_KILLFOCUS => { with(|app| app.leave()); DONE }
             WM_POWERBROADCAST if a.0 as u32 == PBT_APMRESUMEAUTOMATIC => { SetTimer(Some(window), app::RETRY, 5000, None); LRESULT(1) }
             WM_ERASEBKGND => LRESULT(1),
+            tray::SHOW => LRESULT((with(|app| app.appear()) == Some(true)) as isize),
+            tray::TRAY => {
+                match b.0 as u32 {
+                    WM_LBUTTONUP => { with(|app| app.appear()); let _ = SetForegroundWindow(window); }
+                    WM_RBUTTONUP => if let Some(lines) = with(|app| app.tray_lines()) {
+                        let words: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+                        if let Some(n) = tray::menu(window, &words) { with(|app| app.act(lines[n].1.clone())); if lines[n].1 == Action::Appear { let _ = SetForegroundWindow(window); } }
+                    },
+                    _ => {}
+                }
+                DONE
+            }
+            _ if message == with(|app| app.taskbar).unwrap_or(0) && message != 0 => { with(|app| app.tray_again()); DONE }
+            // the cross, Alt+F4 and the menu of the taskbar; WM_CLOSE itself always ends the program
+            WM_SYSCOMMAND if a.0 as u32 & 0xfff0 == SC_CLOSE && with(|app| app.vanish()) == Some(true) => DONE,
             WM_CLOSE => {
                 let _ = ShowWindow(window, SW_HIDE);
                 if let Some(sound) = with(|app| app.end()).flatten() { sound.close(); }

@@ -333,22 +333,27 @@ pub fn combo_words((with, key): Combo) -> String {
 }
 
 pub const FADE: u16 = 3000; // the longest pause that fades, in milliseconds
+/// The theme that is being painted: what it was before, which file it has now, and the colour that is held.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paint { pub from: (String, crate::theme::Theme), pub name: Option<String>, pub theme: crate::theme::Theme, pub part: usize, pub hsv: [f32; 3] }
+
 /// What the page with the settings shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Setup {
-    pub tab: Tab, pub quality: u8, pub fade: u16, pub theme: String, pub themes: Vec<(String, crate::theme::Theme)>, pub autostart: bool, pub discord_all: bool, pub start: Start,
+    pub tab: Tab, pub quality: u8, pub fade: u16, pub theme: String, pub themes: Vec<(String, crate::theme::Theme)>, pub autostart: bool, pub tray: bool, pub discord_all: bool, pub start: Start,
+    pub paint: Option<Paint>,
     pub keys: [Option<Combo>; 6], pub taken: [bool; 6], pub waits: Option<usize>, // which of them another program has; for which one new keys are awaited
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Bar { Progress, Volume, Side, Fade }
+pub enum Bar { Progress, Volume, Side, Fade, Hue, Shade }
 
 /// What the lower right part shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Side { #[default] Lyrics, Queue, Devices }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Field { Search, Find, Quick, Client, Key, Name, About, Song, Singer, Place, Cache, Friend }
+pub enum Field { Search, Find, Quick, Client, Key, Name, About, Song, Singer, Place, Cache, Friend, Theme, Hex }
 
 /// A line of text that is being typed. `caret` counts letters; what lies between it and `anchor` is selected.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -410,9 +415,9 @@ pub enum Action {
     PlayPause, PlayList(String), PlayRow(usize), ShowPlaying, Shuffle, Repeat, ListArrow, ListMenu, OrderMenu, Add, Mix, Details,
     Row(usize), RowMenu(usize), Open(String), RowAdd(usize), TrackMenu,
     Save, Previous, Next, Before, Remove, ShowLyrics, ShowQueue, ShowDevices, Mute, Mini, FullScreen, Cinema, FoldLyrics, Lyric(u32), Words, QueueRow(usize), Device(String), Slide(Bar),
-    SetOrder(Order), SortBy(Order), Columns, Column(Column), SetTheme(String), SetQuality(u8), Autostart, CacheFolder, Quit, SignIn, SignOut, Dashboard,
+    SetOrder(Order), SortBy(Order), Columns, Column(Column), SetTheme(String), SetQuality(u8), Autostart, Tray, Appear, CacheFolder, Quit, SignIn, SignOut, Dashboard,
     Enqueue(Vec<String>), Copy(String), SaveTrack(Vec<String>), PickPlaylist(Vec<String>), AddTo(String, Vec<String>), RemoveTrack(String, String),
-    RemoveChosen, ChooseNone, Doubles, Found(usize), Drop(Spot), Large, Around(Around), StarsBeat, Language, StartWith(Start), PickStart, KeepStart, DropStart, MovePick, DiscordAll(bool), Rebind(usize), KeysBack, ThemesFolder,
+    RemoveChosen, ChooseNone, Doubles, Found(usize), Drop(Spot), Large, Around(Around), StarsBeat, Language, StartWith(Start), PickStart, KeepStart, DropStart, MovePick, DiscordAll(bool), Rebind(usize), KeysBack, ThemesFolder, Paint, NewTheme, PaintPart(usize), PaintStars, PaintDone, PaintBack, DropTheme(String), CopyWords(&'static str),
     SaveKey, ForgetKey, HaveIt, SkipHello, OpenSpotify, Browse(Field), WantDesktop, WantAutostart, PutHere, Invite, Update, InstallUpdate, AllNews,
     Wave, SaveCut, CutEnd(bool), Look, DeleteCut, TryCut, CloseCut,
     EditSong(String), PickCover, PasteCover, SaveSong, Shift(i32),
@@ -460,7 +465,7 @@ pub struct State {
     pub busy: bool, pub limit: Option<std::time::Instant>, /* until then Spotify answers no more questions of some kind */ pub unfound: bool, pub signed_in: bool, pub me: Card, pub people: BTreeMap<String, String>, pub message: String,
     pub inputs: HashMap<Field, Input>, pub focus: Option<Field>, pub caret_hidden: bool, pub menu: Option<Menu>, pub dialog: bool,
     pub picking: bool, pub pick_at: Option<(f32, f32)>, // the user looks for the page that Rustify shall open with; where the little window for it was moved to: its middle and its top
-    pub first: bool, pub no_key: bool, pub unpaired: bool, pub site: bool, pub refused: bool, pub guest: bool, pub hello: Option<f32>, // the first start: what Soloist still needs; a page of Spotify's site was opened for the step; the account is not allowed to use the Spotify app; that app belongs to a friend; how many seconds the greeting has lasted
+    pub first: bool, pub no_key: bool, pub unpaired: bool, pub site: bool, pub have: bool, pub refused: bool, pub guest: bool, pub hello: Option<f32>, // the first start: what Soloist still needs; a page of Spotify's site was opened for the step; the user has already what the step wants; the account is not allowed to use the Spotify app; that app belongs to a friend; how many seconds the greeting has lasted
     pub spotify: bool, pub slow: bool, // the app of Spotify is on this computer; it was not connected for a minute
     pub install: Option<Install>, // the window is the one of the installation
     pub update: bool, pub ask_update: bool, pub news: (String, Vec<String>), // a new version lies ready; the question about it is open; its number and what is new in it
@@ -652,6 +657,7 @@ pub fn song() -> State {
     let all = vec![friend(1, "Лёша", Some(4), true, 0), friend(2, "Аня с очень длинным именем, которое никуда не помещается", Some(8), true, 1), friend(3, "midnight driver", Some(6), false, 12), friend(4, "Кот", Some(9), false, 60 * 30), friend(5, "Новенький", None, false, 0)];
     state.circle = Circle { there: true, on: step("--friends") || step("--alone"), shown: true, lost: step("--lost"), owner: true, code: "K7M29QXP4T".into(), link: if step("--link") { "4HV9ZC2T".into() } else { String::new() }, devices: step("--linked") as u32, all: if step("--friends") { all } else { vec![] } };
     state.update = step("--update");
+    if step("--paint") { state.page = Page::Setup; state.setup.tab = Tab::Themes; state.setup.themes = vec![("Моя тема".into(), Default::default()), ("Звёздная ночь".into(), Default::default())]; state.setup.theme = "Моя тема".into(); }
     if step("--liked") {
         let list = state.lists.remove("demo").unwrap();
         state.lists.insert(LIKED.into(), List { uri: LIKED.into(), mine: false, kind: "Плейлист".into(), ..list });

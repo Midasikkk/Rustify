@@ -31,6 +31,13 @@ impl Page<'_, '_> {
         self.ui.d.fill(place, 10.0, if on { self.ui.accent() } else { self.ui.text().fade(0.25) });
         self.ui.d.circle((if on { place.right() - 10.0 } else { place.x + 10.0 }, place.center().1), 7.5, if on { Color(self.ui.t.card, 1.0) } else { WHITE });
     }
+    /// A small icon in a row that does something of its own.
+    fn small(&self, icon: &str, x: f32, y: f32, action: Action) {
+        let area = Rect::around((x, y), 32.0, 32.0);
+        self.ui.glass(area, 16.0, &action);
+        self.ui.d.icon(icon, (x, y), 16.0, self.ui.lit(&action));
+        self.hit(area, action);
+    }
     fn button(&mut self, words: &str, action: Action) {
         let area = rect(self.left, self.y, self.ui.d.width(words, BODY_BOLD) + 32.0, 34.0);
         self.ui.d.fill(area, 17.0, self.ui.text().fade(0.1));
@@ -120,6 +127,7 @@ fn keys(page: &mut Page) {
 
 fn themes(page: &mut Page) {
     let (d, setup) = (page.ui.d, &page.ui.s.setup);
+    if let Some(paint) = &setup.paint { return self::paint(page, paint); }
     page.head(tr!("Цвета окна", "Window colors"));
     for (name, theme) in &setup.themes {
         let area = page.row("", 56.0, Action::SetTheme(name.clone()));
@@ -129,11 +137,65 @@ fn themes(page: &mut Page) {
         d.circle((swatch.x + 48.0, swatch.y + 26.0), 7.0, theme.button.into());
         d.bar(rect(swatch.x + 9.0, swatch.y + 21.0, 24.0, 3.0), theme.text.into());
         d.bar(rect(swatch.x + 9.0, swatch.y + 28.0, 16.0, 3.0), theme.subtext.into());
-        d.text(if name == "Звёздная ночь" { tr!("Звёздная ночь", "Starry Night") } else { name }, BODY, rect(swatch.right() + 14.0, area.y, area.w - 110.0, 56.0), page.ui.text());
-        if *name == setup.theme { d.icon("check16", (area.right() - 8.0, area.center().1), 16.0, page.ui.accent()); }
+        d.text(if name == "Звёздная ночь" { tr!("Звёздная ночь", "Starry Night") } else { name }, BODY, rect(swatch.right() + 14.0, area.y, area.w - 150.0, 56.0), page.ui.text());
+        if *name == setup.theme {
+            d.icon("check16", (area.right() - 8.0, area.center().1), 16.0, page.ui.accent());
+            page.small("pencil16", area.right() - 44.0, area.center().1, Action::Paint);
+            if !crate::setup::is_ours(name) { page.small("trash16", area.right() - 80.0, area.center().1, Action::DropTheme(name.clone())); }
+        }
     }
     page.y += 12.0;
+    page.button(tr!("Сделать свою тему", "Make your own theme"), Action::NewTheme);
+    page.y += 10.0;
     page.button(tr!("Открыть папку с темами", "Open the themes folder"), Action::ThemesFolder);
+}
+
+/// So far beside the picker the mouse still holds a colour.
+pub const REACH: f32 = 6.0;
+
+/// The colours of a theme on the left, the one that is held on the right.
+fn paint(page: &mut Page, paint: &Paint) {
+    let (ui, d) = (page.ui, page.ui.d);
+    page.head(tr!("Своя тема", "Your own theme"));
+    page.note(tr!("Выбери слева, что красить. Всё окно меняется сразу и сохраняется само", "Choose on the left what to paint. The whole window changes at once and is saved by itself"));
+    let field = |what, area: Rect| {
+        d.fill(area, 4.0, ui.text().fade(0.1));
+        if ui.s.focus == Some(what) { d.border(area, 4.0, 1.0, ui.dim()); }
+        d.clipped(page.seen, || ui.field(what, rect(area.x + 12.0, area.y, area.w - 24.0, area.h), BODY, tr!("Название", "Name")));
+    };
+    field(Field::Theme, rect(page.left, page.y, page.wide, 40.0));
+    page.y += 56.0;
+    let (top, half) = (page.y, page.wide * 0.5 - 12.0);
+    let words = [tr!("Верх неба", "Top of the sky"), tr!("Низ неба", "Bottom of the sky"), tr!("Текст", "Text"), tr!("Второй текст", "Second text"), tr!("Кнопки", "Buttons"), tr!("Меню", "Menus"), tr!("Строка под мышкой", "Row under the mouse")];
+    for (n, (words, color)) in words.into_iter().zip(paint.theme.colors()).enumerate() {
+        let (area, action) = (rect(page.left, top + n as f32 * 40.0, half, 38.0), Action::PaintPart(n));
+        if n == paint.part { d.fill(area, 6.0, ui.text().fade(0.12)); }
+        ui.glass(area, 6.0, &action);
+        d.circle((area.x + 20.0, area.center().1), 10.0, color.into());
+        d.border(Rect::around((area.x + 20.0, area.center().1), 20.0, 20.0), 10.0, 1.0, ui.text().fade(0.35));
+        d.text(words, BODY, rect(area.x + 40.0, area.y, area.w - 44.0, area.h), ui.text());
+        page.hit(area, action);
+    }
+    // the shades of one hue: fuller to the right, darker to the bottom
+    let shades = rect(page.left + half + 24.0, top, half, 176.0);
+    let full: Color = crate::theme::from_hsv([paint.hsv[0], 1.0, 1.0]).into();
+    d.across(shades, &[WHITE, full]);
+    d.faded(shades, shades.h, 0.0, false, || d.fill(shades, 0.0, BLACK));
+    let knob = |at: (f32, f32), color: Color| { d.circle(at, 9.0, BLACK.fade(0.5)); d.circle(at, 8.0, WHITE); d.circle(at, 6.0, color); };
+    knob((shades.x + shades.w * paint.hsv[1], shades.y + shades.h * (1.0 - paint.hsv[2])), paint.theme.colors()[paint.part].into());
+    page.hit(shades.grow(REACH), Action::Slide(Bar::Shade));
+    let hues = rect(shades.x, shades.bottom() + 20.0, half, 14.0);
+    let rainbow: Vec<Color> = (0..=6).map(|n| crate::theme::from_hsv([n as f32 / 6.0, 1.0, 1.0]).into()).collect();
+    d.across(hues, &rainbow);
+    knob((hues.x + hues.w * paint.hsv[0], hues.center().1), full);
+    page.hit(hues.grow(REACH), Action::Slide(Bar::Hue));
+    field(Field::Hex, rect(shades.x, hues.bottom() + 18.0, half, 36.0));
+    page.y = top + 7.0 * 40.0 + 8.0;
+    page.switch(tr!("Звёзды", "Stars"), paint.theme.stars, Action::PaintStars);
+    page.y += 16.0;
+    let done = front::pill(ui, tr!("Готово", "Done"), page.left + page.wide, page.y, true, Action::PaintDone);
+    front::pill(ui, tr!("Вернуть как было", "Undo everything"), done, page.y, false, Action::PaintBack);
+    page.y += 48.0;
 }
 
 fn styles(page: &mut Page) {
@@ -173,6 +235,7 @@ fn program(page: &mut Page) {
     page.button(tr!("Выбрать страницу вручную", "Choose a page yourself"), Action::PickStart);
     page.y += 28.0;
     page.switch(tr!("Запускать вместе с Windows", "Start with Windows"), page.ui.s.setup.autostart, Action::Autostart);
+    page.switch(tr!("Крестик сворачивает в трей", "The cross minimizes to the tray"), page.ui.s.setup.tray, Action::Tray);
     for (words, icon, action) in [(tr!("Папка с кэшем музыки", "Music cache folder"), "folder16", Action::CacheFolder), (tr!("Выйти из программы", "Quit"), "cross16", Action::Quit)] {
         let area = page.row(words, 42.0, action);
         page.ui.d.icon(icon, (area.right() - 8.0, area.center().1), 16.0, page.ui.dim());
