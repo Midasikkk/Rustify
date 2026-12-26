@@ -47,6 +47,7 @@ mod social;
 mod meaning;
 mod counting;
 mod sleep;
+mod together;
 mod soft;
 mod start;
 
@@ -79,6 +80,7 @@ type Reply<T> = std::result::Result<T, ApiError>;
 
 pub struct App {
     spell: Option<crate::stats::Spell>, // the song that is being listened to
+    pair: together::Pair,
     worn_out: bool, // the translator has said that it is enough for today
     thumbs: Option<crate::thumbs::Thumbs>, pub button: u32, // the buttons on the taskbar; the message that the window has got its place there
     pub window: HWND, pub hidden: bool, pub taskbar: u32, /* in the tray; the message that the taskbar was made anew */ assets: Assets, pub layers: Layers, theme: Theme, pub state: State, zoom: f32, pub dirty: bool,
@@ -124,7 +126,7 @@ impl App {
         state.mouse = (-1.0, -1.0);
         let device = std::fs::read_to_string(folder.join("soloist/data/.device_id")).unwrap_or_default().trim().to_string();
         let now = Instant::now();
-        let mut app = App { spell: None, worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
+        let mut app = App { spell: None, pair: Default::default(), worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
             scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
@@ -736,6 +738,7 @@ impl App {
         let Some(track) = self.state.now.track.clone() else { return };
         self.hear(&track);
         self.count(&track, at);
+        self.keep_pair();
         if self.leap(at, track.ms) || self.song_ends(at, track.ms) { return; }
         if let Some(file) = &self.file && self.state.now.playing {
             if let Some(ms) = file.position() && ms.abs_diff(at) > 200 { self.state.now.position = Position { ms, at: self.state.now_ms, moving: true }; }
@@ -747,6 +750,7 @@ impl App {
         if !self.state.now.playing || !self.active { return; }
         if at > 15_000 && self.state.cached.insert(track.uri.clone()) { self.store.add_played(&track.uri); }
         if self.last_kept.elapsed() > Duration::from_secs(10) { self.keep_last(); }
+        if self.state.with.is_some() { return; } // the friend says what comes
         // the list is shown in another order than Spotify's: the next song goes to the queue shortly before the end
         let left = track.ms.saturating_sub(at);
         if self.fade.is_none() && !(FLOW..FLOW + 1800).contains(&left) { self.unfade(); }
@@ -1202,7 +1206,7 @@ impl App {
         // the song is over and a file follows, but Spotify goes on with its own next one
         let current = self.state.now.track.as_ref().filter(|_| self.start_uri.is_none() && self.active && self.state.now.playing);
         let other = match &heard { Heard::Track(t) => current.is_some_and(|c| c.uri != t.uri), Heard::Playback(p) => current.is_some_and(|c| p.track.as_ref().is_none_or(|t| t.uri != c.uri)), _ => false };
-        if other && self.state.position() + 10_000 > current.map_or(0, |c| c.ms) && self.queued_by_user().is_none() && self.state.now.repeat != Repeat::Track
+        if other && self.state.with.is_none() && self.state.position() + 10_000 > current.map_or(0, |c| c.ms) && self.queued_by_user().is_none() && self.state.now.repeat != Repeat::Track
             && let Some(next) = self.next_ours().filter(|t| t.local) { return self.start(self.state.now.context.clone(), Some(next.uri), 0); }
         match heard {
             Heard::Ready => if let Some((uri, ms)) = self.resume.take() { self.start(self.state.now.context.clone(), Some(uri), ms); },
@@ -1451,10 +1455,11 @@ impl App {
 
     /// Starts a song in its list, on the device that plays now or else on this computer.
     fn start(&mut self, mut context: String, uri: Option<String>, mut ms: u32) {
+        self.alone();
         // an episode goes on where it was left
         if ms == 0 && let Some(place) = uri.as_ref().filter(|u| u.starts_with("spotify:episode:")).and_then(|u| self.known(u)).map(|t| self.state.place_of(t)) && place != OVER { ms = place; }
         // songs that were started by hand are in a list that lives only as long as they play: then a playlist with this song goes on
-        if !can_start(&context) && let Some(uri) = &uri { context = self.state.lists.values().find(|l| l.mine && l.tracks.iter().any(|t| t.uri == *uri)).map_or(String::new(), |l| context_of(&l.uri, &self.state.me.uri)); }
+        if !can_start(&context) && !self.pair.led && let Some(uri) = &uri { context = self.state.lists.values().find(|l| l.mine && l.tracks.iter().any(|t| t.uri == *uri)).map_or(String::new(), |l| context_of(&l.uri, &self.state.me.uri)); }
         let file = uri.as_ref().and_then(|uri| self.state.files.get(uri)).cloned();
         if file.is_none() && uri.as_ref().is_some_and(|uri| uri.contains(":local:")) { return self.say(no_file()); }
         self.unsoften();
@@ -1579,6 +1584,7 @@ impl App {
     }
 
     fn play_pause(&mut self) {
+        if self.pair_held() { return; }
         if let Some(file) = &self.file {
             if self.state.now.playing { self.soften(false); return self.stop_clock(); }
             if !self.fade.as_ref().is_some_and(|f| f.goes()) { file.volume(0); }
@@ -1604,6 +1610,7 @@ impl App {
     }
 
     fn skip(&mut self, back: bool) {
+        self.alone();
         #[cfg(feature = "demo")]
         if self.demo.is_some() && self.state.away.is_none() {
             // the next row of the page, to look at the change of the song
@@ -1634,6 +1641,7 @@ impl App {
     }
 
     fn seek(&mut self, ms: u32) {
+        self.alone();
         self.before = (ms >= 1000).then_some(ms); // from the very beginning a cut there counts again
         self.state.now.position = Position { ms, at: sky::now_ms() as u64, moving: self.state.now.playing };
         if let Some(file) = &self.file { file.seek(ms); } else if self.follows() { self.send(Command::Seek(ms)); }
@@ -1759,7 +1767,7 @@ impl App {
     /// Jumps over a part when the song comes to it.
     fn leap(&mut self, at: u32, length: u32) -> bool {
         let ours = self.follows() || self.file.is_some() || self.demo.is_some();
-        if !self.state.now.playing || !ours || self.start_uri.is_some() || self.drag == Some(Bar::Progress) { return false; }
+        if !self.state.now.playing || !ours || self.state.with.is_some() || self.start_uri.is_some() || self.drag == Some(Bar::Progress) { return false; }
         let old = self.state.cutter.as_ref().and_then(|c| c.old);
         let cuts: Vec<Cut> = self.state.cuts.iter().enumerate().filter(|c| Some(c.0) != old).map(|c| *c.1).chain(self.trial).collect();
         if cuts.is_empty() || self.state.away.is_some() && self.unsure(&cuts, at) { return false; }
@@ -2031,7 +2039,7 @@ impl App {
         if menu.is_some() && action == Action::CloseMenu { return; }
         match action {
             Action::Home => self.go(Page::Home),
-            Action::Profile | Action::Span(_) | Action::FriendsOn | Action::FriendsOff | Action::FriendsShown | Action::CopyCode | Action::LinkPhone | Action::AddFriend | Action::AddOwner | Action::PlayFriend(_) | Action::Mate(_) | Action::FriendMenu(_) | Action::DropFriend(_) => self.social(action),
+            Action::Profile | Action::Span(_) | Action::FriendsOn | Action::FriendsOff | Action::FriendsShown | Action::CopyCode | Action::LinkPhone | Action::AddFriend | Action::AddOwner | Action::PlayFriend(_) | Action::With(_) | Action::Mate(_) | Action::FriendMenu(_) | Action::DropFriend(_) => self.social(action),
             Action::Keep(_) | Action::NewPlaylist(_) | Action::DropList(_) | Action::DropListNow(_) => self.library(action),
             Action::Jump(seconds) => { let end = self.state.now.track.as_ref().map_or(0, |t| t.ms.saturating_sub(1000)); self.seek(self.state.position().saturating_add_signed(seconds * 1000).min(end)); }
             Action::Older(uri) => if let Some(list) = self.state.lists.get(&uri).cloned() { self.ask(move |api| api.older(&list), move |answer| Event::List(uri, 0, answer)); },
@@ -2221,7 +2229,7 @@ impl App {
                 self.say(&trf!("Переключаю на «{name}»", "Switching to \"{name}\""));
             }
 
-            Action::Paint | Action::NewTheme | Action::PaintPart(_) | Action::PaintStars | Action::PaintDone | Action::PaintBack | Action::DropTheme(_) => self.paint(action),
+            Action::Paint | Action::NewTheme | Action::PaintPart(_) | Action::PaintStars | Action::PaintDone | Action::PaintBack | Action::DropTheme(_) | Action::SendTheme(_) | Action::TakeTheme => self.paint(action),
             Action::CopyWords(words) => { system::copy(words); self.say(tr!("Скопировано", "Copied")); }
             Action::SetTheme(name) => { self.state.setup.paint = None; self.settings.theme = name; self.read_theme(); self.fill_setup(); self.keep_settings(); }
             Action::Language => { self.settings.english ^= true; crate::words::choose(self.settings.english); self.hush(); self.keep_settings(); }

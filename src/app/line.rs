@@ -52,6 +52,7 @@ impl App {
     /// Plays a row of the panel; what stands before it is left out.
     pub(super) fn play_next(&mut self, n: usize) {
         let Some((track, own)) = self.state.upcoming.get(n).cloned() else { return };
+        self.alone();
         let foreign = self.foreign();
         if own && n < foreign {
             self.unsoften();

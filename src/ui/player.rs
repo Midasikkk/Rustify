@@ -62,7 +62,19 @@ pub fn times(ui: &Ui, area: Rect) {
 
 /// Which other device plays, if one does. A press opens the choice of the devices.
 pub fn away(ui: &Ui, x: f32, line: f32, center: bool) {
-    let Some(name) = &ui.s.away else { return };
+    let friend = ui.s.with.as_ref().and_then(|id| ui.s.circle.all.iter().find(|f| f.id == *id));
+    let Some(name) = &ui.s.away else {
+        // or with whom they listen; a press ends it
+        let Some(friend) = friend else { return };
+        let action = Action::With(friend.id.clone());
+        let words = trf!("Вместе: {}", "Together with {}", friend.name);
+        let wide = ui.d.width(&words, SMALL).min(270.0);
+        let left = if center { x - (wide + 44.0) / 2.0 } else { x };
+        ui.d.icon("person16", (left + 8.0, line), 16.0, ui.accent());
+        ui.d.text(&words, SMALL, rect(left + 22.0, line - 9.0, 270.0, 18.0), ui.accent());
+        ui.d.icon("cross16", (left + 22.0 + wide + 14.0, line), 12.0, ui.lit(&action));
+        return ui.hit(rect(left - 4.0, line - 11.0, wide + 52.0, 22.0), action);
+    };
     let kind = ui.s.devices.iter().find(|d| d.active).map_or("Smartphone", |d| &d.kind);
     let icon = match kind { "Smartphone" => "phone16", "Speaker" => "speaker16", _ => "computer16" };
     let words = if name.is_empty() { tr!("Играет на другом устройстве", "Playing on another device").to_string() } else { trf!("Играет на {}", "Playing on {}", name) };

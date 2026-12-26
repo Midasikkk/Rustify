@@ -35,6 +35,19 @@ impl App {
                 self.settings.theme = paint.from.0;
                 self.close_paint();
             }
+            Action::SendTheme(name) => if let Some((_, theme)) = self.state.setup.themes.iter().find(|t| t.0 == name) {
+                system::copy(&crate::theme::code(&name, theme));
+                self.say(tr!("Код темы скопирован, отправь его другу", "The theme code is copied, send it to your friend"));
+            },
+            Action::TakeTheme => {
+                let Some((name, theme)) = crate::theme::from_code(&system::paste()) else { return self.say(tr!("Сначала скопируй код темы, который прислали", "First copy the theme code you were sent")) };
+                // it is here already
+                let old = self.state.setup.themes.iter().find(|t| t.1 == theme).map(|t| t.0.clone());
+                let name = old.unwrap_or_else(|| { let name = free_name(&name, &self.theme_names()); self.keep_theme(&name, &theme); name });
+                self.settings.theme = name.clone();
+                self.close_paint();
+                self.say(&trf!("Тема «{}» добавлена", "The theme \"{}\" is added", name));
+            }
             Action::DropTheme(name) => {
                 if crate::setup::is_ours(&name) || self.demo.is_some() { return; }
                 let Some(old) = std::fs::read_to_string(self.theme_file(&name)).ok().and_then(|t| Theme::parse(&t).ok()) else { return };

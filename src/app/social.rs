@@ -43,7 +43,11 @@ impl App {
         let devices = std::mem::replace(&mut circle.devices, news["devices"].as_u64().unwrap_or(0) as u32);
         let joined = circle.devices > devices && !circle.link.is_empty();
         if joined { circle.link.clear(); }
-        circle.all = friends::friends(news, sky::now_ms() as u64);
+        let all = friends::friends(news, &friends::id(&self.friends_key), sky::now_ms() as u64);
+        let came = all.iter().find(|f| f.with_me && f.playing && !circle.all.iter().any(|o| o.id == f.id && o.with_me)).map(|f| f.name.clone());
+        circle.all = all;
+        if let Some(name) = came { self.say(&trf!("{} слушает вместе с тобой", "{} is listening together with you", name)); }
+        self.keep_pair();
         let old = self.elsewhere.take().is_some();
         self.elsewhere = friends::elsewhere(news, sky::now_ms() as u64).map(|now| self.dressed_like_here(now));
         if old != self.elsewhere.is_some() { system::log(if old { "no own file plays on another device any more" } else { "an own file plays on another device" }); }
@@ -306,7 +310,7 @@ impl App {
 
     /// Something may have changed: it is told a little later.
     pub(super) fn tell_friends(&mut self) {
-        if !self.state.circle.on || !self.state.circle.shown || self.telling || self.state.me == Card::default() || Told::news(&self.state.now, self.told.as_ref()).is_none() { return; }
+        if !self.state.circle.on || !self.state.circle.shown || self.telling || self.state.me == Card::default() || Told::news(&self.state.now, self.state.with.as_ref(), self.told.as_ref()).is_none() { return; }
         self.telling = true;
         unsafe { SetTimer(Some(self.window), FRIENDS, SOON, None); }
     }
@@ -322,8 +326,8 @@ impl App {
         if what == Ask::On && self.friends_key.is_empty() { self.friends_key = system::random_text(); system::keep_secret(&App::friends_name(), &self.friends_key); }
         let me = &self.state.me;
         let mut body = json!({ "key": self.friends_key, "name": me.name, "cover": me.cover });
-        let told = Told::news(&self.state.now, self.told.as_ref()).filter(|_| self.state.circle.shown && what != Ask::Hide && what != Ask::Off);
-        if told.is_some() { body["song"] = friends::song(&self.state.now, sky::now_ms() as u64); }
+        let told = Told::news(&self.state.now, self.state.with.as_ref(), self.told.as_ref()).filter(|_| self.state.circle.shown && what != Ask::Hide && what != Ask::Off);
+        if told.is_some() { body["song"] = friends::song(&self.state.now, self.state.with.as_ref(), sky::now_ms() as u64); }
         match what { Ask::Off => body["leave"] = true.into(), Ask::Hide => body["song"] = Value::Null, Ask::Add => body["add"] = more, Ask::Drop => body["drop"] = more, Ask::Link => body["link"] = true.into(), Ask::Cuts => body["cuts"] = more, Ask::News | Ask::On => {} }
         self.telling = true;
         let (agent, post) = (self.agent.clone(), self.post.clone());
@@ -393,7 +397,8 @@ impl App {
             Action::AddOwner => self.ask_friends(Ask::Add, "owner".into()),
             Action::DropFriend(id) => self.ask_friends(Ask::Drop, id.into()),
             Action::FriendMenu(id) => if let Some(friend) = self.friend(&id).cloned() {
-                let mut items = vec![];
+                let with = self.state.with.as_ref() == Some(&friend.id);
+                let mut items = vec![(if with { tr!("Слушать отдельно", "Listen on your own") } else { tr!("Слушать вместе", "Listen together") }, "person16", false, Action::With(friend.id.clone()))];
                 if let Some(track) = &friend.track {
                     if let Some(artist) = track.artists.first().filter(|a| !a.uri.is_empty()) { items.push((tr!("Исполнитель", "Artist"), "artist16", false, Action::Open(artist.uri.clone()))); }
                     if !track.album.uri.is_empty() { items.push((tr!("Альбом", "Album"), "album16", false, Action::Open(track.album.uri.clone()))); }
@@ -402,6 +407,7 @@ impl App {
                 self.open_menu(items);
             },
             Action::Mate(id) => self.act(if self.friend(&id).is_some_and(|f| f.track.is_some()) { Action::PlayFriend(id) } else { Action::Profile }),
+            Action::With(id) => self.listen_with(id),
             Action::PlayFriend(id) => if let Some(track) = self.friend(&id).and_then(|f| f.track.clone()) {
                 if self.state.now.track.as_ref().is_some_and(|t| t.uri == track.uri && !t.uri.is_empty()) { if !self.state.now.playing { self.play_pause(); } }
                 else if track.uri.is_empty() { // a file of theirs: perhaps Spotify has it too

@@ -23,24 +23,26 @@ pub type Looks = std::collections::BTreeMap<String, (String, String)>;
 
 /// What the friends were told last.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Told { song: String, playing: bool, start: u64 }
+pub struct Told { song: String, playing: bool, start: u64, with: Option<String> }
 
 impl Told {
     /// Nothing while a song is about to start.
-    fn of(now: &Now) -> Option<Told> {
+    fn of(now: &Now, with: Option<&String>) -> Option<Told> {
         let track = now.track.as_ref().filter(|_| !now.playing || now.position.moving)?;
-        Some(Told { song: track.uri.clone(), playing: now.playing, start: if now.playing { now.position.at.saturating_sub(now.position.ms as u64) } else { 0 } })
+        Some(Told { song: track.uri.clone(), playing: now.playing, start: if now.playing { now.position.at.saturating_sub(now.position.ms as u64) } else { 0 }, with: with.cloned() })
     }
     /// What has to be told: another song, a pause, another place in the song. What only lies there since the start of the program is no news.
-    pub fn news(now: &Now, old: Option<&Told>) -> Option<Told> {
-        Told::of(now).filter(|_| now.track.as_ref().is_some_and(|t| !t.name.is_empty())).filter(|new| old.map_or(new.playing, |old| old.song != new.song || old.playing != new.playing || old.start.abs_diff(new.start) > 3000))
+    pub fn news(now: &Now, with: Option<&String>, old: Option<&Told>) -> Option<Told> {
+        Told::of(now, with).filter(|_| now.track.as_ref().is_some_and(|t| !t.name.is_empty())).filter(|new| old.map_or(new.playing, |old| old.song != new.song || old.playing != new.playing || old.with != new.with || old.start.abs_diff(new.start) > 3000))
     }
 }
 
 /// The song as the friends get it. Of a file only the name: where it lies is nobody's business.
-pub fn song(now: &Now, now_ms: u64) -> Value {
+pub fn song(now: &Now, with: Option<&String>, now_ms: u64) -> Value {
     let Some(track) = &now.track else { return Value::Null };
-    json!({ "track": serde_json::to_string(&harmless(track.clone())).unwrap_or_default(), "length": track.ms, "ms": now.position.now(now_ms, track.ms), "playing": now.playing })
+    let mut track_ = json!(harmless(track.clone()));
+    if let Some(with) = with { track_["with"] = with.as_str().into(); } // the server passes it on as a part of the song
+    json!({ "track": track_.to_string(), "length": track.ms, "ms": now.position.now(now_ms, track.ms), "playing": now.playing })
 }
 
 /// How the other devices of the user call a song: a file by what is in it, if that is known. Where it lies is not told.
@@ -137,13 +139,17 @@ fn harmless(track: Track) -> Track {
     Track { playable: !uri.is_empty(), uri, name: track.name, artists: track.artists.into_iter().take(10).map(|a| named(a, "artist")).collect(), album: named(track.album, "album"), cover: picture(track.cover), cover_large: picture(track.cover_large), ms: track.ms, explicit: track.explicit, ..Default::default() }
 }
 
+/// How the server calls the person with this key.
+pub fn id(key: &str) -> String { crate::system::sha256(key.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect() }
+
 /// The friends in the answer: who listens now comes first, then who has listened last.
-pub fn friends(answer: &Value, now_ms: u64) -> Vec<Friend> {
+pub fn friends(answer: &Value, me: &str, now_ms: u64) -> Vec<Friend> {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let mut all: Vec<Friend> = answer["friends"].as_array().into_iter().flatten().map(|f| {
         let track = serde_json::from_str::<Track>(f["track"].as_str().unwrap_or("")).ok().map(harmless).filter(|t| !t.name.is_empty());
         let cover = text(&f["cover"]);
-        Friend { id: text(&f["id"]), name: text(&f["name"]), cover: if is_picture(&cover) { cover } else { String::new() }, playing: track.is_some() && f["playing"] == true, ms: f["ms"].as_u64().unwrap_or(0) as u32, at: now_ms.saturating_sub(f["ago"].as_u64().unwrap_or(0)), track }
+        let with_me = serde_json::from_str::<Value>(f["track"].as_str().unwrap_or("")).is_ok_and(|t| t["with"] == me);
+        Friend { with_me, id: text(&f["id"]), name: text(&f["name"]), cover: if is_picture(&cover) { cover } else { String::new() }, playing: track.is_some() && f["playing"] == true, ms: f["ms"].as_u64().unwrap_or(0) as u32, at: now_ms.saturating_sub(f["ago"].as_u64().unwrap_or(0)), track }
     }).collect();
     all.sort_by_key(|f| (!f.playing, f.track.is_none(), std::cmp::Reverse(f.at)));
     all
@@ -215,12 +221,12 @@ mod tests {
     #[test]
     fn only_news_are_told() {
         let playing = now("spotify:track:a", 1000, 50_000, true);
-        assert_eq!(Told::news(&now("spotify:track:a", 1000, 0, false), None), None, "what lies there since the start");
-        let told = Told::news(&playing, None).unwrap();
-        assert_eq!(Told::news(&now("spotify:track:a", 11_500, 60_000, true), Some(&told)), None, "it only goes on");
-        for new in [now("spotify:track:b", 1000, 50_000, true), now("spotify:track:a", 90_000, 60_000, true), now("spotify:track:a", 1000, 0, false)] { assert!(Told::news(&new, Some(&told)).is_some()); }
-        assert_eq!(Told::news(&Now { playing: true, ..now("spotify:track:b", 0, 0, false) }, Some(&told)), None, "it is about to start");
-        assert_eq!(Told::news(&Now::default(), Some(&told)), None);
+        assert_eq!(Told::news(&now("spotify:track:a", 1000, 0, false), None, None), None, "what lies there since the start");
+        let told = Told::news(&playing, None, None).unwrap();
+        assert_eq!(Told::news(&now("spotify:track:a", 11_500, 60_000, true), None, Some(&told)), None, "it only goes on");
+        for new in [now("spotify:track:b", 1000, 50_000, true), now("spotify:track:a", 90_000, 60_000, true), now("spotify:track:a", 1000, 0, false)] { assert!(Told::news(&new, None, Some(&told)).is_some()); }
+        assert_eq!(Told::news(&Now { playing: true, ..now("spotify:track:b", 0, 0, false) }, None, Some(&told)), None, "it is about to start");
+        assert_eq!(Told::news(&Now::default(), None, Some(&told)), None);
     }
 
     #[test]
@@ -228,7 +234,7 @@ mod tests {
         let mut now = now("rustify:file:1", 5000, 10_000, true);
         let track = now.track.as_mut().unwrap();
         (track.local, track.cover, track.album.uri) = (true, r"C:\Users\somebody\cover.png".into(), r"C:\Users\somebody".into());
-        let told = song(&now, 12_000);
+        let told = song(&now, None, 12_000);
         assert_eq!((told["ms"].as_u64(), told["playing"] == true), (Some(7000), true));
         assert!(told["track"].as_str().unwrap().contains(r#""name":"N""#) && !told.to_string().contains("Users") && !told.to_string().contains("rustify:"));
     }
@@ -240,12 +246,17 @@ mod tests {
         let bad = Track { uri: "spotify:track:1/../me".into(), name: "Trap".into(), album: Named { name: "X".into(), uri: "http://trap".into() }, cover: "https://i.scdn.co.trap.net/1".into(), cover_large: r"\\trap\share".into(), local: true, ..Default::default() };
         let all = friends(&json!({ "friends": [
             { "id": "1", "name": "Nobody", "cover": "https://trap.net/.scdn.co/", "track": "nonsense", "playing": true, "ago": 5 }, { "id": "2", "name": "Late", "cover": "", "track": track(bad), "playing": false, "ago": 60_000 },
-            { "id": "3", "name": "Now", "cover": "https://i.scdn.co/image/2", "track": track(good.clone()), "playing": true, "ago": 9000 }, 7] }), 100_000);
+            { "id": "3", "name": "Now", "cover": "https://i.scdn.co/image/2", "track": track(good.clone()), "playing": true, "ago": 9000 }, 7] }), "me", 100_000);
         assert_eq!(all.iter().map(|f| (f.name.as_str(), f.playing, f.at)).collect::<Vec<_>>(), [("Now", true, 91_000), ("Late", false, 40_000), ("", false, 100_000), ("Nobody", false, 99_995)]);
-        assert_eq!((all[0].track.clone().unwrap(), all[0].cover.as_str()), (Track { playable: true, ..good }, "https://i.scdn.co/image/2"));
+        assert_eq!((all[0].track.clone().unwrap(), all[0].cover.as_str()), (Track { playable: true, ..good.clone() }, "https://i.scdn.co/image/2"));
         assert_eq!(all[1].track.clone().unwrap(), Track { name: "Trap".into(), album: Named { name: "X".into(), uri: String::new() }, ..Default::default() });
         assert_eq!(all[3].cover, "");
-        assert!(friends(&json!({ "friends": "none" }), 0).is_empty());
+        let now = Now { track: Some(good), playing: true, position: Position { ms: 5000, at: 10_000, moving: true }, ..Default::default() };
+        let with = |who: &str| { let told = song(&now, Some(&who.to_string()), 12_000); let f = friends(&json!({ "friends": [{ "id": "4", "name": "B", "track": told["track"], "playing": true }] }), "me", 0).remove(0); (f.track.unwrap().name, f.with_me) };
+        assert_eq!((with("me"), with("you")), (("Song".into(), true), ("Song".into(), false)));
+        let told = Told::news(&now, None, None);
+        assert!(Told::news(&now, None, told.as_ref()).is_none() && Told::news(&now, Some(&"4".to_string()), told.as_ref()).is_some());
+        assert!(friends(&json!({ "friends": "none" }), "me", 0).is_empty());
     }
 
     #[test]

@@ -189,7 +189,7 @@ fn circle(f: &mut Flow) {
 
 /// Since when they listen or have listened.
 pub(super) fn when(s: &State, friend: &Friend) -> String {
-    match &friend.track { None => String::new(), _ if friend.plays(s.now_ms.max(friend.at)) => tr!("сейчас", "now").into(), _ if s.now_ms < friend.since() + 60_000 => tr!("только что", "just now").into(), _ => ago(&stamp(friend.since()), s.now_ms.max(friend.since()), true) }
+    match &friend.track { None => String::new(), _ if friend.with_me && friend.plays(s.now_ms.max(friend.at)) => tr!("вместе с тобой", "with you").into(), _ if friend.plays(s.now_ms.max(friend.at)) => tr!("сейчас", "now").into(), _ if s.now_ms < friend.since() + 60_000 => tr!("только что", "just now").into(), _ => ago(&stamp(friend.since()), s.now_ms.max(friend.since()), true) }
 }
 pub(super) fn song(friend: &Friend) -> String {
     friend.track.as_ref().map_or(tr!("Пока ничего не играло", "Nothing played yet").to_string(), |t| if t.artists.is_empty() { t.name.clone() } else { format!("{} • {}", t.name, t.artist_names()) })

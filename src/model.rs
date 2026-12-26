@@ -110,7 +110,7 @@ pub fn span_words(n: usize) -> &'static str { tr!(["Месяц", "Полгода
 
 /// Somebody else with Rustify, and the song they play or have played last, since when.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Friend { pub id: String, pub name: String, pub cover: String, pub track: Option<Track>, pub playing: bool, pub ms: u32, pub at: u64 }
+pub struct Friend { pub id: String, pub name: String, pub cover: String, pub track: Option<Track>, pub playing: bool, pub ms: u32, pub at: u64, /** they listen to what plays here */ pub with_me: bool }
 impl Friend {
     /// When the song ends: the next one is told a little after it. Who has closed the program tells nothing more.
     fn end(&self) -> u64 { self.at + self.track.as_ref().map_or(0, |t| t.ms.saturating_sub(self.ms)) as u64 }
@@ -425,11 +425,11 @@ pub enum Action {
     Save, Previous, Next, Before, Remove, ShowLyrics, ShowQueue, ShowDevices, Mute, Mini, FullScreen, Cinema, FoldLyrics, Lyric(u32), Words, QueueRow(usize), Device(String), Slide(Bar),
     SetOrder(Order), SortBy(Order), Columns, Column(Column), SetTheme(String), SetQuality(u8), Autostart, Tray, Appear, CacheFolder, Quit, SignIn, SignOut, Dashboard,
     Enqueue(Vec<String>), Copy(String), SaveTrack(Vec<String>), PickPlaylist(Vec<String>), AddTo(String, Vec<String>), RemoveTrack(String, String),
-    RemoveChosen, ChooseNone, Doubles, Found(usize), Drop(Spot), Large, Around(Around), StarsBeat, Language, StartWith(Start), PickStart, KeepStart, DropStart, MovePick, DiscordAll(bool), Rebind(usize), KeysBack, ThemesFolder, Paint, NewTheme, PaintPart(usize), PaintStars, PaintDone, PaintBack, DropTheme(String), CopyWords(&'static str),
+    RemoveChosen, ChooseNone, Doubles, Found(usize), Drop(Spot), Large, Around(Around), StarsBeat, Language, StartWith(Start), PickStart, KeepStart, DropStart, MovePick, DiscordAll(bool), Rebind(usize), KeysBack, ThemesFolder, Paint, NewTheme, PaintPart(usize), PaintStars, PaintDone, PaintBack, DropTheme(String), SendTheme(String), TakeTheme, CopyWords(&'static str),
     SaveKey, ForgetKey, HaveIt, SkipHello, OpenSpotify, Browse(Field), WantDesktop, WantAutostart, PutHere, Invite, Update, InstallUpdate, AllNews,
     Wave, SaveCut, CutEnd(bool), Look, DeleteCut, TryCut, CloseCut,
     EditSong(String), PickCover, PasteCover, SaveSong, Shift(i32),
-    Profile, Span(usize), FriendsOn, FriendsOff, FriendsShown, CopyCode, LinkPhone, AddFriend, AddOwner, PlayFriend(String), Mate(String), FriendMenu(String), DropFriend(String),
+    Profile, Span(usize), FriendsOn, FriendsOff, FriendsShown, CopyCode, LinkPhone, AddFriend, AddOwner, PlayFriend(String), /** listen together with a friend, or alone again */ With(String), Mate(String), FriendMenu(String), DropFriend(String),
     /** an album, a playlist or an artist in the library */ Keep(String), NewPlaylist(Vec<String>), DropList(String), DropListNow(String),
     /** seconds */ Jump(i32), /** older episodes */ Older(String),
     /** the time for the own numbers */ Counted(usize), /** a song of them */ Again(usize), UnderMenu, /** the meaning, else the reading */ Under(bool), SleepMenu, /** minutes; 0: not any more */ Sleep(u32), SleepSong,
@@ -488,6 +488,7 @@ pub struct State {
     pub parts: Parts, pub cuts: Vec<crate::cuts::Cut>, pub cutter: Option<crate::cuts::Cutter>, pub wave: crate::listen::Wave, pub rough: Vec<u8>, // of the song that plays
     pub editing: Option<(String, String)>, // the file whose name and cover are being changed: its address and the cover
     pub sleep: Sleep,
+    pub with: Option<String>, // the friend whose music is played here too
     pub counted: Option<crate::stats::Summary>, pub counted_span: usize, // what was listened to here
     pub under: Vec<String>, pub under_on: bool, // what stands under the lines of the lyrics
     pub places: HashMap<String, u32>, // up to where the episodes were heard here
@@ -680,7 +681,7 @@ pub fn song() -> State {
         state.lists.insert("spotify:playlist:own".into(), List { uri: "spotify:playlist:own".into(), mine: true, tracks: own, ..Default::default() });
         state.find_owned();
     }
-    let friend = |n: usize, name: &str, track: Option<usize>, playing, ago: u64| Friend { id: n.to_string(), name: name.into(), cover: if n % 2 == 0 { state.lists["demo"].tracks[n].cover.clone() } else { String::new() }, track: track.map(|t| state.lists["demo"].tracks[t].clone()), playing, ms: 0, at: sky::now_ms() as u64 - ago * 60_000 };
+    let friend = |n: usize, name: &str, track: Option<usize>, playing, ago: u64| Friend { with_me: false, id: n.to_string(), name: name.into(), cover: if n % 2 == 0 { state.lists["demo"].tracks[n].cover.clone() } else { String::new() }, track: track.map(|t| state.lists["demo"].tracks[t].clone()), playing, ms: 0, at: sky::now_ms() as u64 - ago * 60_000 };
     let all = vec![friend(1, "Лёша", Some(4), true, 0), friend(2, "Аня с очень длинным именем, которое никуда не помещается", Some(8), true, 1), friend(3, "midnight driver", Some(6), false, 12), friend(4, "Кот", Some(9), false, 60 * 30), friend(5, "Новенький", None, false, 0)];
     state.circle = Circle { there: true, on: step("--friends") || step("--alone"), shown: true, lost: step("--lost"), owner: true, code: "K7M29QXP4T".into(), link: if step("--link") { "4HV9ZC2T".into() } else { String::new() }, devices: step("--linked") as u32, all: if step("--friends") { all } else { vec![] } };
     state.update = step("--update");

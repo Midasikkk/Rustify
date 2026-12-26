@@ -23,6 +23,7 @@ impl App {
 
     /// The next song there, or the one before. Soloist sometimes hears nothing of it for minutes: so the song that must follow is shown at once, and Spotify is asked whether it is the right one.
     pub(super) fn skip_there(&mut self, back: bool) {
+        self.alone();
         self.toward = if back { -1.0 } else { 1.0 };
         self.send(if back { Command::Previous } else { Command::Next });
         let Some(track) = (if back { self.trail.last().cloned() } else { self.state.queue.first().map(|q| q.0.clone()) }) else { return };

@@ -137,15 +137,17 @@ fn themes(page: &mut Page) {
         d.circle((swatch.x + 48.0, swatch.y + 26.0), 7.0, theme.button.into());
         d.bar(rect(swatch.x + 9.0, swatch.y + 21.0, 24.0, 3.0), theme.text.into());
         d.bar(rect(swatch.x + 9.0, swatch.y + 28.0, 16.0, 3.0), theme.subtext.into());
-        d.text(if name == "Звёздная ночь" { tr!("Звёздная ночь", "Starry Night") } else { name }, BODY, rect(swatch.right() + 14.0, area.y, area.w - 150.0, 56.0), page.ui.text());
+        d.text(if name == "Звёздная ночь" { tr!("Звёздная ночь", "Starry Night") } else { name }, BODY, rect(swatch.right() + 14.0, area.y, area.w - if *name == setup.theme { 220.0 } else { 90.0 }, 56.0), page.ui.text());
         if *name == setup.theme {
             d.icon("check16", (area.right() - 8.0, area.center().1), 16.0, page.ui.accent());
             page.small("pencil16", area.right() - 44.0, area.center().1, Action::Paint);
-            if !crate::setup::is_ours(name) { page.small("trash16", area.right() - 80.0, area.center().1, Action::DropTheme(name.clone())); }
+            if !crate::setup::is_ours(name) { page.small("trash16", area.right() - 80.0, area.center().1, Action::DropTheme(name.clone())); page.small("link16", area.right() - 116.0, area.center().1, Action::SendTheme(name.clone())); }
         }
     }
     page.y += 12.0;
     page.button(tr!("Сделать свою тему", "Make your own theme"), Action::NewTheme);
+    page.y += 10.0;
+    page.button(tr!("Вставить код темы от друга", "Paste a theme code from a friend"), Action::TakeTheme);
     page.y += 10.0;
     page.button(tr!("Открыть папку с темами", "Open the themes folder"), Action::ThemesFolder);
 }

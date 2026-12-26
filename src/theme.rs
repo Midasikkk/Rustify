@@ -41,6 +41,21 @@ impl Theme {
     }
 }
 
+const CODE: &str = "rustify:theme:";
+
+/// A theme as a line that can be sent to somebody: the colours, whether there are stars, the name.
+pub fn code(name: &str, theme: &Theme) -> String { format!("{CODE}{}{}:{name}", theme.colors().map(hex).concat(), theme.stars as u8) }
+
+/// Finds such a line in what was copied, also with other words around it.
+pub fn from_code(text: &str) -> Option<(String, Theme)> {
+    let rest = &text[text.find(CODE)? + CODE.len()..];
+    let (numbers, name) = rest.lines().next()?.split_once(':')?;
+    if numbers.len() != 43 || !numbers.is_ascii() { return None; }
+    let mut theme = Theme { stars: match &numbers[42..] { "0" => false, "1" => true, _ => return None }, ..Theme::default() };
+    for n in 0..7 { *theme.color_mut(n) = from_hex(&numbers[n * 6..n * 6 + 6])?; }
+    Some((name.trim().into(), theme))
+}
+
 pub fn hex(color: Rgb) -> String { format!("{:02x}{:02x}{:02x}", color[0], color[1], color[2]) }
 pub fn from_hex(words: &str) -> Option<Rgb> {
     let hex = words.trim().trim_start_matches('#');
@@ -86,6 +101,14 @@ mod tests {
         for n in 0..7 { *theme.color_mut(n) = [n as u8, 200, 255 - n as u8]; }
         assert_eq!(theme.colors()[3], [3, 200, 252]);
         assert_eq!(Theme::parse(&theme.text()), Ok(theme));
+    }
+
+    #[test]
+    fn a_theme_goes_to_a_friend() {
+        let theme = Theme { stars: false, button: [1, 2, 250], ..Theme::default() };
+        let words = format!("лови тему: {}  \r\nкрутая", code("Закат: 2", &theme));
+        assert_eq!(from_code(&words), Some(("Закат: 2".into(), theme.clone())));
+        for bad in ["", "rustify:theme:", "rustify:theme:12:x", &code("x", &theme).replace("0102fa", "zzzzzz"), &code("x", &theme)[..50], "rustify:theme:жжжжжжжжжжжжжжжжжжжжжж:x"] { assert_eq!(from_code(bad), None, "{bad}"); }
     }
 
     #[test]

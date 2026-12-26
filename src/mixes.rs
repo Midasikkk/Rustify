@@ -90,7 +90,7 @@ pub fn released(agent: &Agent, base: &str, name: &str) -> Option<Vec<(String, Ca
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let all = ask(agent, format!("{base}/artist/{id}/albums?limit=25"))?;
     Some(all.iter().map(|a| (text(&a["release_date"]), a)).filter(|(day, _)| *day >= first).map(|(day, a)| {
-        let short = day.get(5..10).map_or(String::new(), |d| format!("{}.{}", &d[3..], &d[..2]));
+        let short = day.get(5..10).map_or(String::new(), |d| if crate::words::english() { crate::model::day(&day).split(',').next().unwrap_or("").to_string() } else { format!("{}.{}", &d[3..], &d[..2]) });
         (day, Card { uri: format!("{RELEASE}{name}\n{}", text(&a["title"])), name: text(&a["title"]), below: name.into(), cover: text(&a["cover_medium"]), year: short, ..Default::default() })
     }).collect())
 }

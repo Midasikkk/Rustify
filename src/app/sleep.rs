@@ -42,8 +42,9 @@ impl App {
         self.state.sleep = Sleep::Off;
         self.dirty = true;
         if !self.state.now.playing { return; }
+        self.pair.held = true; // also a friend does not wake them up
         let soft = self.state.away.is_none() && (self.file.is_some() || self.active && self.start_uri.is_none());
-        if soft { self.soften_in(false, ms); self.stop_clock(); } else { self.play_pause(); }
+        if soft { self.soften_in(false, ms); self.stop_clock(); } else { self.pair.led = true; self.play_pause(); self.pair.led = false; }
         self.say(tr!("Музыка выключена по таймеру. Спокойной ночи", "The timer turned the music off. Good night"));
     }
 }
