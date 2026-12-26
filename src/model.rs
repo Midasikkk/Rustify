@@ -348,7 +348,7 @@ pub struct Paint { pub from: (String, crate::theme::Theme), pub name: Option<Str
 /// What the page with the settings shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Setup {
-    pub tab: Tab, pub quality: u8, pub fade: u16, pub theme: String, pub themes: Vec<(String, crate::theme::Theme)>, pub autostart: bool, pub tray: bool, pub discord_all: bool, pub start: Start,
+    pub tab: Tab, pub quality: u8, pub normalize: bool, pub fade: u16, pub theme: String, pub themes: Vec<(String, crate::theme::Theme)>, pub autostart: bool, pub tray: bool, pub discord_all: bool, pub start: Start,
     pub paint: Option<Paint>,
     pub keys: [Option<Combo>; 6], pub taken: [bool; 6], pub waits: Option<usize>, // which of them another program has; for which one new keys are awaited
 }
@@ -423,7 +423,7 @@ pub enum Action {
     PlayPause, PlayList(String), PlayRow(usize), ShowPlaying, Shuffle, Repeat, ListArrow, ListMenu, OrderMenu, Add, Mix, Details,
     Row(usize), RowMenu(usize), Open(String), RowAdd(usize), TrackMenu,
     Save, Previous, Next, Before, Remove, ShowLyrics, ShowQueue, ShowDevices, Mute, Mini, FullScreen, Cinema, FoldLyrics, Lyric(u32), Words, QueueRow(usize), Device(String), Slide(Bar),
-    SetOrder(Order), SortBy(Order), Columns, Column(Column), SetTheme(String), SetQuality(u8), Autostart, Tray, Appear, CacheFolder, Quit, SignIn, SignOut, Dashboard,
+    SetOrder(Order), SortBy(Order), Columns, Column(Column), SetTheme(String), SetQuality(u8), Normalize, Autostart, Tray, Appear, CacheFolder, Quit, SignIn, SignOut, Dashboard,
     Enqueue(Vec<String>), Copy(String), SaveTrack(Vec<String>), PickPlaylist(Vec<String>), AddTo(String, Vec<String>), RemoveTrack(String, String),
     RemoveChosen, ChooseNone, Doubles, Found(usize), Drop(Spot), Large, Around(Around), StarsBeat, Language, StartWith(Start), PickStart, KeepStart, DropStart, MovePick, DiscordAll(bool), Rebind(usize), KeysBack, ThemesFolder, Paint, NewTheme, PaintPart(usize), PaintStars, PaintDone, PaintBack, DropTheme(String), SendTheme(String), TakeTheme, CopyWords(&'static str),
     SaveKey, ForgetKey, HaveIt, SkipHello, OpenSpotify, Browse(Field), WantDesktop, WantAutostart, PutHere, Invite, Update, InstallUpdate, AllNews,

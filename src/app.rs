@@ -169,7 +169,7 @@ impl App {
         self.show(self.settings.first_page());
         if self.state.signed_in { self.account(); }
         let post = self.post.clone();
-        self.sound = Some(Sound::start(self.folder.join("soloist"), self.settings.quality, move |heard| post.send(Event::Sound(heard))));
+        self.sound = Some(Sound::start(self.folder.join("soloist"), self.settings.quality, self.settings.normalize, move |heard| post.send(Event::Sound(heard))));
         self.state.no_key = !crate::soloist::has_key(&self.folder.join("soloist"));
         self.state.first = self.state.no_key;
         self.state.hello = self.state.first.then_some(0.0);
@@ -2237,16 +2237,16 @@ impl App {
             Action::Language => { self.settings.english ^= true; crate::words::choose(self.settings.english); self.hush(); self.keep_settings(); }
             Action::SetQuality(quality) => if quality != self.settings.quality {
                 self.settings.quality = quality;
-                self.fill_setup();
-                self.keep_settings();
-                if self.file.is_none() && self.state.away.is_none() {
-                    if self.state.now.playing && let Some(track) = &self.state.now.track { self.resume = Some((track.uri.clone(), self.state.position())); }
-                    self.stop_clock();
-                }
-                self.active = false;
+                self.before_restart();
                 if let Some(sound) = &self.sound { sound.quality(quality); }
                 self.say(tr!("Перезапускаю звук с новым качеством", "Restarting the sound with the new quality"));
             },
+            Action::Normalize => {
+                self.settings.normalize ^= true;
+                self.before_restart();
+                if let Some(sound) = &self.sound { sound.level(self.settings.normalize); }
+                self.say(tr!("Перезапускаю звук", "Restarting the sound"));
+            }
             Action::StartWith(start) => self.start_with(start),
             Action::PickStart => (self.state.picking, self.state.pick_at) = (true, None),
             Action::DropStart => self.state.picking = false,

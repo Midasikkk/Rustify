@@ -202,20 +202,22 @@ fn renew(folder: &Path) {
     match renewal(days) { Renewal::NotYet => {} Renewal::ForNextStart => { std::thread::spawn(look); } Renewal::Now => look() }
 }
 
-enum Order { Send(Command), Lost(usize), Quality(u8), Key(String), Quit(Sender<()>) }
+enum Order { Send(Command), Lost(usize), Quality(u8), Level(bool), Key(String), Quit(Sender<()>) }
 
 pub struct Sound(Sender<Order>);
 
 impl Sound {
-    pub fn start(folder: PathBuf, quality: u8, tell: impl Fn(Heard) + Send + Clone + 'static) -> Sound {
+    pub fn start(folder: PathBuf, quality: u8, level: bool, tell: impl Fn(Heard) + Send + Clone + 'static) -> Sound {
         let (orders, inbox) = channel();
         let own = orders.clone();
-        std::thread::spawn(move || run(&folder, quality, inbox, own, tell));
+        std::thread::spawn(move || run(&folder, quality, level, inbox, own, tell));
         Sound(orders)
     }
     pub fn send(&self, command: Command) { let _ = self.0.send(Order::Send(command)); }
     /// Restarts Soloist with another quality.
     pub fn quality(&self, quality: u8) { let _ = self.0.send(Order::Quality(quality)); }
+    /// Restarts Soloist with all songs equally loud, or each as loud as it was made.
+    pub fn level(&self, level: bool) { let _ = self.0.send(Order::Level(level)); }
     /// Gives Soloist its key; an empty one takes the key away.
     pub fn key(&self, key: String) { let _ = self.0.send(Order::Key(key)); }
     /// Pauses, waits until the songs are safe in the cache, and ends Soloist.
@@ -250,7 +252,7 @@ fn keep_key(folder: &Path, key: &str) -> std::result::Result<(), String> {
     if done().is_ok_and(|good| good) && has_key(folder) { Ok(()) } else { Err(tr!("Ключ не записался, попробуй ещё раз", "The key wasn't saved, try again").into()) }
 }
 
-fn run(folder: &Path, mut quality: u8, inbox: Receiver<Order>, own: Sender<Order>, tell: impl Fn(Heard) + Send + Clone + 'static) {
+fn run(folder: &Path, mut quality: u8, mut level: bool, inbox: Receiver<Order>, own: Sender<Order>, tell: impl Fn(Heard) + Send + Clone + 'static) {
     let _ = std::fs::create_dir_all(folder);
     renew(folder);
     let (mut round, mut failures) = (0, 0);
@@ -260,6 +262,7 @@ fn run(folder: &Path, mut quality: u8, inbox: Receiver<Order>, own: Sender<Order
                 Ok(Order::Key(key)) if !key.is_empty() => tell(Heard::Key(keep_key(folder, &key))),
                 Ok(Order::Quit(done)) => { let _ = done.send(()); return; }
                 Ok(Order::Quality(new)) => quality = new,
+                Ok(Order::Level(new)) => level = new,
                 Ok(_) => {}
                 Err(_) => return,
             }
@@ -267,7 +270,7 @@ fn run(folder: &Path, mut quality: u8, inbox: Receiver<Order>, own: Sender<Order
         round += 1;
         let begin = Instant::now();
         let mut again = false;
-        if let Some((mut child, _job, mut socket)) = launch(folder, quality) {
+        if let Some((mut child, _job, mut socket)) = launch(folder, quality, level) {
             if let Ok(copy) = socket.get_ref().try_clone() {
                 let (tell, own, round) = (tell.clone(), own.clone(), round);
                 std::thread::spawn(move || {
@@ -283,6 +286,7 @@ fn run(folder: &Path, mut quality: u8, inbox: Receiver<Order>, own: Sender<Order
                     Ok(Order::Lost(which)) if which == round => break,
                     Ok(Order::Lost(_)) => {}
                     Ok(Order::Quality(new)) => { quality = new; again = true; finish(folder, &mut socket); break; }
+                    Ok(Order::Level(new)) => { level = new; again = true; finish(folder, &mut socket); break; }
                     Ok(Order::Key(_)) => { let _ = (child.kill(), child.wait(), std::fs::remove_file(key_file(folder))); again = true; break; }
                     Ok(Order::Quit(done)) => { finish(folder, &mut socket); let _ = (child.kill(), child.wait(), done.send(())); return; }
                     Err(_) => { let _ = child.kill(); return; }
@@ -300,6 +304,7 @@ fn run(folder: &Path, mut quality: u8, inbox: Receiver<Order>, own: Sender<Order
             match order {
                 Order::Quit(done) => { let _ = done.send(()); return; }
                 Order::Quality(new) => quality = new,
+                Order::Level(new) => level = new,
                 Order::Send(_) if delay.is_none() => { failures = 0; break; } // the user presses a button: one more try
                 _ => {}
             }
@@ -355,7 +360,13 @@ pub fn process() -> u32 { PROCESS.load(std::sync::atomic::Ordering::Relaxed) }
 
 pub fn set_process(number: u32) { PROCESS.store(number, std::sync::atomic::Ordering::Relaxed) }
 
-fn launch(folder: &Path, quality: u8) -> Option<(Child, Job, WebSocket<std::net::TcpStream>)> {
+/// The switch for equally loud songs. A build of Soloist that does not know it would not start with it: its list of changes tells.
+fn leveling(folder: &Path, level: bool) -> Option<[&'static str; 2]> {
+    let knows = std::fs::read_to_string(folder.join("app/CHANGELOG.md")).is_ok_and(|t| t.contains("--volume-normalization"));
+    knows.then_some(["--volume-normalization", if level { "normal" } else { "off" }])
+}
+
+fn launch(folder: &Path, quality: u8, level: bool) -> Option<(Child, Job, WebSocket<std::net::TcpStream>)> {
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
     let data = folder.join("data");
     let mut prefs = vec![data.join("settings/prefs")];
@@ -366,7 +377,7 @@ fn launch(folder: &Path, quality: u8) -> Option<(Child, Job, WebSocket<std::net:
         if let Some(new) = std::fs::read(&file).ok().and_then(|old| with_device_quality(&old, quality, sky::now_ms() as u64)) { let _ = std::fs::write(&file, new); }
     }
     for file in ["ws.port", "ws.addr", "soloist.pid"] { let _ = std::fs::remove_file(data.join(file)); }
-    let mut child = Program::new(program(folder)).arg("-n").arg(crate::system::name()).args(["-z", "10240", "-w", "127.0.0.1:0", "-D"]).arg(&data).arg("-C").arg(cache(folder))
+    let mut child = Program::new(program(folder)).arg("-n").arg(crate::system::name()).args(["-z", "10240", "-w", "127.0.0.1:0", "-D"]).arg(&data).arg("-C").arg(cache(folder)).args(leveling(folder, level).into_iter().flatten())
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x0800_0000 /* no window */).spawn().ok()?;
     let job = unsafe {
         let job = Job(CreateJobObjectW(None, None).ok()?);
@@ -391,6 +402,16 @@ fn launch(folder: &Path, quality: u8) -> Option<(Child, Job, WebSocket<std::net:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_build_that_knows_the_switch_gets_it() {
+        let folder = std::env::temp_dir().join(format!("rustify-level-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("app")).unwrap();
+        assert_eq!(leveling(&folder, true), None);
+        std::fs::write(folder.join("app/CHANGELOG.md"), "Use `--volume-normalization off`").unwrap();
+        assert_eq!((leveling(&folder, true), leveling(&folder, false)), (Some(["--volume-normalization", "normal"]), Some(["--volume-normalization", "off"])));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     const SONG: &str = r#"{"uri":"spotify:track:1","entity_type":"track","decorations":{"identity":{"name":"My Song"},"visual_identity":{"cover":[{"url":"https://i/ab67616d0000b2731","size":"xlarge"},{"url":"https://i/ab67616d00001e021","size":"large"},{"url":"https://i/ab67616d000048511","size":"small"}]},"parent":{"entity":{"uri":"spotify:album:2","decorations":{"identity":{"name":"Album"}}}},"creators":[{"entity":{"uri":"spotify:artist:3","decorations":{"identity":{"name":"Artist"}}}}],"playback":{"duration_ms":210000,"content_ratings":["explicit"]}}}"#;
 

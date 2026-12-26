@@ -95,12 +95,23 @@ impl App {
     }
 
     /// What the page with the settings has to know.
+    /// A setting that needs Soloist anew: what plays goes on from the same place afterwards.
+    pub(super) fn before_restart(&mut self) {
+        self.fill_setup();
+        self.keep_settings();
+        if self.file.is_none() && self.state.away.is_none() {
+            if self.state.now.playing && let Some(track) = &self.state.now.track { self.resume = Some((track.uri.clone(), self.state.position())); }
+            self.stop_clock();
+        }
+        self.active = false;
+    }
+
     pub(super) fn fill_setup(&mut self) {
         let mut themes: Vec<(String, Theme)> = std::fs::read_dir(self.folder.join("themes")).into_iter().flatten().flatten()
             .filter_map(|f| Some((f.file_name().to_str()?.strip_suffix(".ini")?.to_string(), Theme::parse(&std::fs::read_to_string(f.path()).ok()?).ok()?))).collect();
         themes.sort_by(|a, b| a.0.cmp(&b.0));
         let setup = &mut self.state.setup;
-        (setup.quality, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
+        (setup.quality, setup.normalize, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.normalize, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
         self.dirty = true;
     }
 

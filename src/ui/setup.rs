@@ -83,6 +83,7 @@ fn sound(page: &mut Page) {
     if !tier.is_empty() { page.note(&trf!("Сейчас играет: {tier}", "Playing now: {tier}")); }
     for (n, words) in [(4, tr!("Очень высокое, 320 кбит/с", "Very high, 320 kbps")), (3, tr!("Высокое, 160 кбит/с", "High, 160 kbps")), (2, tr!("Обычное, 96 кбит/с", "Normal, 96 kbps"))] { page.choice(words, setup.quality == n, Action::SetQuality(n)); }
     page.y += 24.0;
+    page.switch(tr!("Выравнивать громкость треков", "Play all songs equally loud"), setup.normalize, Action::Normalize);
     page.head(tr!("Плавная пауза", "Smooth pause"));
     page.note(tr!("За сколько звук затихает на паузе и возвращается обратно", "How long the sound takes to fade out on pause and come back"));
     let area = rect(page.left, page.y + 12.0, page.wide - 84.0, 4.0);
