@@ -288,13 +288,16 @@ fn header(ui: &Ui, list: &List, y: f32) {
 
     let mut x = c.left;
     let row = rect(c.left, 330.47 + y, c.right + 13.6 - c.left, 31.9);
-    d.faded(row, 0.0, 20.0, true, || for (icon, words, action) in [("plus16", tr!("Добавить", "Add"), Action::Add), ("mix16", tr!("Создать микс", "Create mix"), Action::Mix), ("pencil16", tr!("Название и сведения", "Name and details"), Action::Details)] {
-        if own || !list.mine && action != Action::Mix { continue; }
+    let kept = ui.s.is_kept(&list.uri);
+    let keep = if kept { ("saved16", tr!("Сохранено", "Saved"), Action::Keep(list.uri.clone())) } else { ("save16", tr!("Сохранить", "Save"), Action::Keep(list.uri.clone())) };
+    d.faded(row, 0.0, 20.0, true, || for (icon, words, action) in [keep, ("plus16", tr!("Добавить", "Add"), Action::Add), ("mix16", tr!("Создать микс", "Create mix"), Action::Mix), ("pencil16", tr!("Название и сведения", "Name and details"), Action::Details)] {
+        let foreign = !ui.s.is_theirs(&list.uri) && [":album:", ":playlist:"].iter().any(|kind| list.uri.contains(kind)) && !crate::mixes::is_made(&list.uri);
+        if own || match &action { Action::Keep(_) => !foreign, Action::Mix => false, _ => !list.mine } { continue; }
         let wide = 36.0 + d.width(words, BODY_BOLD) + 16.0;
         let chip = rect(x, row.y, wide, row.h);
         d.fill(chip, 16.0, ui.text().fade(0.1));
         ui.glass(chip, 16.0, &action);
-        d.icon(icon, (x + 19.6, chip.center().1), 16.0, ui.text());
+        d.icon(icon, (x + 19.6, chip.center().1), 16.0, if icon == "saved16" { ui.accent() } else { ui.text() });
         d.text(words, BODY_BOLD, rect(x + 35.9, chip.y, wide, chip.h), ui.text());
         ui.hit(chip, action);
         x += wide + 8.0;

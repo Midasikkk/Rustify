@@ -7,7 +7,7 @@ pub fn seat(state: &State) -> ((f32, f32), f32) { if state.strip { return strip:
 
 /// The places of the two sliders.
 pub fn progress(state: &State) -> Rect { if state.strip { return strip::progress(); } if state.cinema { return cinema::progress(state); } rect(570.56 + columns(state).shift, 343.53, 240.09, 4.0) }
-pub fn volume(state: &State) -> Rect { rect(645.37 + columns(state).shift, 415.53, 102.22, 4.0) }
+pub fn volume(state: &State) -> Rect { rect(645.37 + columns(state).shift, 415.53, 76.0, 4.0) }
 
 pub fn draw(ui: &Ui) {
     let (d, shift) = (ui.d, columns(ui.s).shift);
@@ -41,7 +41,10 @@ pub fn draw(ui: &Ui) {
     let volume = ui.s.now.volume;
     ui.button(match volume { 0 => "mute16", 1..=33 => "volume116", 34..=66 => "volume216", _ => "volume316" }, (628.5 + shift, line), 16.0, 32.0, ui.dim(), Action::Mute);
     ui.slider(self::volume(ui.s), ui.s.loudness / 100.0, Bar::Volume);
-    d.text(&format!("{volume}%"), BODY, rect(756.73 + shift, line - 10.0, 50.0, 20.0), ui.dim());
+    d.text(&format!("{volume}%"), BODY, rect(730.5 + shift, line - 10.0, 50.0, 20.0), ui.dim());
+    let sleeps = ui.s.sleep != Sleep::Off;
+    ui.button("clock16", (787.0 + shift, line), 16.0, 30.0, if sleeps { ui.accent() } else { ui.dim() }, Action::SleepMenu);
+    if sleeps { d.circle((787.0 + shift, line + 14.0), 2.0, ui.accent()); }
     ui.button("pip16", (818.4 + shift, line), 16.0, 30.0, ui.dim(), Action::Mini);
     ui.button("fullscreen16", (851.22 + shift, line), 16.0, 30.0, ui.dim(), Action::FullScreen);
 }

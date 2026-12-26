@@ -4,7 +4,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// The sound on its way to silence or back. `level` is where it is, 0 to 1, `from` where it began. After it has gone (`quiet`) it stays silent until something plays again,
 /// else the end of what Soloist has in store would be heard; `still`: Soloist has said that it stands.
-pub struct Fade { begin: Instant, up: bool, from: f32, level: f32, quiet: bool, still: bool }
+pub struct Fade { ms: u32, begin: Instant, up: bool, from: f32, level: f32, quiet: bool, still: bool }
 
 impl Fade {
     /// Whether the sound still fades out: what Soloist says of its own state meanwhile is old.
@@ -18,12 +18,13 @@ fn faded(volume: u8, level: f32) -> u8 { if level <= 0.0 { 0 } else { (volume as
 
 impl App {
     /// Lets the sound come (`up`) or go; at the end of going it is paused.
-    pub(super) fn soften(&mut self, up: bool) {
+    pub(super) fn soften(&mut self, up: bool) { self.soften_in(up, self.settings.fade as u32); }
+    pub(super) fn soften_in(&mut self, up: bool, ms: u32) {
         let from = self.fade.as_ref().map_or(if up { 0.0 } else { 1.0 }, |f| f.level);
-        self.fade = Some(Fade { begin: Instant::now(), up, from, level: from, quiet: false, still: false });
-        if self.settings.fade == 0 { return self.softer(); }
+        self.fade = Some(Fade { ms, begin: Instant::now(), up, from, level: from, quiet: false, still: false });
+        if ms == 0 { return self.softer(); }
         self.loudly();
-        unsafe { SetTimer(Some(self.window), SOFT, 25, None); }
+        unsafe { SetTimer(Some(self.window), SOFT, if ms > 2000 { 100 } else { 25 }, None); }
     }
 
     /// Tells the sound how loud it has to be just now.
@@ -35,7 +36,7 @@ impl App {
     /// The timer of a fade.
     pub fn softer(&mut self) {
         let Some(fade) = self.fade.as_mut().filter(|f| !f.quiet) else { unsafe { let _ = KillTimer(Some(self.window), SOFT); } return };
-        let part = if self.settings.fade == 0 { 1.0 } else { fade.begin.elapsed().as_millis() as f32 / self.settings.fade as f32 };
+        let part = if fade.ms == 0 { 1.0 } else { fade.begin.elapsed().as_millis() as f32 / fade.ms as f32 };
         fade.level = if fade.up { fade.from + part } else { fade.from - part }.clamp(0.0, 1.0);
         let (up, over) = (fade.up, fade.level == if fade.up { 1.0 } else { 0.0 });
         fade.quiet = over && !up;

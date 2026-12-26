@@ -27,7 +27,7 @@ impl std::fmt::Display for ApiError {
 }
 type Answer<T> = std::result::Result<T, ApiError>;
 
-pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-modify-public playlist-modify-private user-read-recently-played user-follow-read user-top-read";
+pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-modify-public playlist-modify-private user-read-recently-played user-follow-read user-top-read user-follow-modify user-read-playback-position";
 pub const REDIRECT: &str = "http://127.0.0.1:8989/login";
 
 pub fn agent() -> Agent {
@@ -450,6 +450,12 @@ impl WebApi {
     /// Takes out up to 100 tracks, every copy of them.
     pub fn remove(&self, playlist: &str, uris: &[String]) -> Answer<String> { self.call("DELETE", &items(playlist), Some(json!({ "items": uris.iter().map(|u| json!({ "uri": u })).collect::<Vec<_>>() }))).map(|a| words(&a["snapshot_id"])) }
     pub fn reorder(&self, playlist: &str, from: usize, len: usize, to: usize) -> Answer<String> { self.call("PUT", &items(playlist), Some(json!({ "range_start": from, "range_length": len, "insert_before": to }))).map(|a| words(&a["snapshot_id"])) }
+    /// A new playlist of the user, which only they see.
+    pub fn create(&self, name: &str, about: &str) -> Answer<Card> {
+        let mut body = json!({ "name": name, "public": false });
+        if !about.is_empty() { body["description"] = about.into(); }
+        self.call("POST", "/me/playlists", Some(body)).map(|p| card(&p))
+    }
     pub fn edit(&self, playlist: &str, name: &str, description: &str) -> Answer<()> {
         let mut body = json!({ "name": name });
         if !description.is_empty() { body["description"] = description.into(); }
@@ -569,6 +575,14 @@ pub(crate) mod tests {
             _ => json!({ "added_by": { "id": if i == 9 { "friend" } else { "me" } }, "item": { "uri": format!("t{i}"), "name": format!("n{i}"), "is_playable": i != 5, "duration_ms": 1000, "artists": [{ "name": "A", "uri": "a" }] } }),
         }).collect();
         ok(json!({ "total": 457, "items": rows }).to_string())
+    }
+
+    #[test]
+    fn a_library_changes() {
+        let (api, log, _) = server(|p, _| if p.contains("/api/token") { ok(TOKEN) } else if p.contains("/contains") { ok("[true]") } else if p.starts_with("POST") { (201, String::new(), r#"{"uri":"spotify:playlist:n","type":"playlist","name":"N","owner":{"id":"me"}}"#.into()) } else { ok("") });
+        assert_eq!(api.create("N", "").map(|c| (c.uri, c.name, c.mine)), Ok(("spotify:playlist:n".into(), "N".into(), "me".into())));
+        assert_eq!((api.is_saved("spotify:album:a"), api.save(&["spotify:artist:b".into()], true), api.save(&["spotify:playlist:n".into()], false)), (Ok(true), Ok(()), Ok(())));
+        assert_eq!(log.lock().unwrap()[1..], [r#"POST /me/playlists {"name":"N","public":false}"#, "GET /me/library/contains?uris=spotify%3Aalbum%3Aa", "PUT /me/library?uris=spotify%3Aartist%3Ab", "DELETE /me/library?uris=spotify%3Aplaylist%3An"]);
     }
 
     #[test]

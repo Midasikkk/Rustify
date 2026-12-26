@@ -25,7 +25,7 @@ pub fn draw(ui: &Ui) {
             }
         }
         if !s.followed.is_empty() { f.head(tr!("Подписки", "Following"), HEAD); f.cards(&s.followed, 116.0); }
-        if !own.is_empty() { f.head(tr!("Твои плейлисты", "Your playlists"), HEAD); f.cards(&own, 156.0); }
+        if !own.is_empty() { f.head_with(tr!("Твои плейлисты", "Your playlists"), tr!("Новый плейлист", "New playlist"), Action::NewPlaylist(vec![])); f.cards(&own, 156.0); }
         if !s.recent.is_empty() { f.head(tr!("Недавно играло", "Recently played"), HEAD); f.tracks(&s.recent, s.tables().0.len()); }
     });
 }
@@ -69,7 +69,7 @@ fn spans(f: &mut Flow, words: &str) {
     if !beside { f.y += 40.0; }
 }
 
-fn pill(f: &Flow, words: &str, left: f32, y: f32, main: bool, action: Action) -> f32 {
+pub(super) fn pill(f: &Flow, words: &str, left: f32, y: f32, main: bool, action: Action) -> f32 {
     let area = rect(left, y, f.ui.d.width(words, BODY_BOLD) + 32.0, 36.0);
     f.ui.d.fill(area, 18.0, if main { f.ui.accent() } else { f.ui.text().fade(0.1) });
     if main { f.ui.bright_glass(area, 18.0, &action); } else { f.ui.glass(area, 18.0, &action); }

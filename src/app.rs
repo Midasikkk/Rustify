@@ -40,13 +40,16 @@ mod away;
 mod edit;
 mod hide;
 mod install;
+mod library;
 mod line;
 mod paint;
 mod social;
+mod sleep;
 mod soft;
 mod start;
 
 pub const SKY: usize = 1; // timers
+pub const SLEEP: usize = 18;
 pub const TICK: usize = 2;
 pub const MESSAGE: usize = 3;
 pub const TYPED: usize = 4;
@@ -73,6 +76,7 @@ const WHEEL: f32 = 91.0; // units for one step of the wheel, as in Chromium
 type Reply<T> = std::result::Result<T, ApiError>;
 
 pub struct App {
+    thumbs: Option<crate::thumbs::Thumbs>, pub button: u32, // the buttons on the taskbar; the message that the window has got its place there
     pub window: HWND, pub hidden: bool, pub taskbar: u32, /* in the tray; the message that the taskbar was made anew */ assets: Assets, pub layers: Layers, theme: Theme, pub state: State, zoom: f32, pub dirty: bool,
     inbox: Receiver<Event>, post: Post, files: Pool, net: Pool, player: Pool, writer: Pool, edits: HashMap<String, edit::Edits>, wish: Arc<AtomicUsize>, louder: Arc<AtomicUsize>, left: Vec<String>, checks: Arc<AtomicUsize>, checked: Instant, sure: Option<Instant>, begun: bool, play_when: Option<String>, taken: String, // what was copied last and is used already play_when: a mix that is still being made and plays then; begun: a song was started on the other device and is not heard yet; when Spotify itself has last named the song that is shown
     agent: ureq::Agent, demo: Option<Arc<Vec<u8>>>,
@@ -116,7 +120,7 @@ impl App {
         state.mouse = (-1.0, -1.0);
         let device = std::fs::read_to_string(folder.join("soloist/data/.device_id")).unwrap_or_default().trim().to_string();
         let now = Instant::now();
-        let mut app = App { window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
+        let mut app = App { thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
             scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
@@ -187,7 +191,9 @@ impl App {
     }
 
     /// Tells the media keys and the card in Windows what plays, and Discord.
+    pub fn on_taskbar(&mut self) { self.thumbs = None; if self.state.install.is_none() { self.thumbs = crate::thumbs::Thumbs::new(self.window, self.state.now.playing).ok(); } }
     pub fn tell_windows(&mut self) {
+        if let Some(thumbs) = &mut self.thumbs { thumbs.show(self.window, self.state.now.playing); }
         if self.demo.is_none() {
             let here = self.follows() && self.settings.discord_all || self.file.is_some();
             match &self.elsewhere { Some(far) if !(here && self.state.now.playing) => self.discord.show(far, true, &self.api), _ => self.discord.show(&self.state.now, here, &self.api) }
@@ -722,7 +728,7 @@ impl App {
         }
         let Some(track) = self.state.now.track.clone() else { return };
         self.hear(&track);
-        if self.leap(at, track.ms) { return; }
+        if self.leap(at, track.ms) || self.song_ends(at, track.ms) { return; }
         if let Some(file) = &self.file && self.state.now.playing {
             if let Some(ms) = file.position() && ms.abs_diff(at) > 200 { self.state.now.position = Position { ms, at: self.state.now_ms, moving: true }; }
             if self.last_kept.elapsed() > Duration::from_secs(10) { self.keep_last(); }
@@ -843,7 +849,7 @@ impl App {
                 Event::Me(Err(ApiError::Quota(wait))) | Event::Playlists(Err(ApiError::Quota(wait))) if self.state.cards.is_empty() => unsafe { SetTimer(Some(self.window), RETRY, (wait.as_millis() as u32).clamp(60_000, i32::MAX as u32), None); },
                 _ => {}
             }
-            let told = matches!(event, Event::Changed(..) | Event::Edited(..) | Event::SignedIn(_)); // the user has done something and must know that it did not work
+            let told = matches!(event, Event::Changed(..) | Event::Edited(..) | Event::Made(..) | Event::Dropped(..) | Event::SignedIn(_)); // the user has done something and must know that it did not work
             match event {
                 Event::Edited(_, Ok(_)) => {}
                 Event::Picture(key, pixels) => if let Some(entry) = self.assets.pictures.borrow_mut().get_mut(&key) { entry.0 = pixels.map_or(Picture::Missing, Picture::Pixels); },
@@ -945,6 +951,10 @@ impl App {
                     if self.state.now.track.as_ref().is_some_and(|t| t.uri == uri) { self.state.now.saved = on; }
                 }
                 Event::Devices(Ok(devices)) => self.devices(devices),
+                Event::Kept(uri, Ok(on)) => { self.state.kept.insert(uri, on); }
+                Event::KeptNow(uri, on, done) => self.kept_now(uri, on, done),
+                Event::Made(songs, Ok(card)) => self.made(songs, card),
+                Event::Dropped(uri, Ok(())) => self.dropped_list(&uri),
                 Event::Changed(uri, Ok(()), change) => {
                     self.say(change.words());
                     let Some(list) = self.state.lists.get_mut(&uri) else { continue };
@@ -955,7 +965,7 @@ impl App {
                     self.find_next();
                 }
                 Event::SignedIn(Ok(false)) => {} // the user has begun anew
-                Event::SignedIn(Ok(true)) => { (self.state.signed_in, self.state.refused) = (true, false); self.stop_watching(); self.raise(); self.wait_for_spotify(); self.to_spotify(); self.settings.client = self.state.typed(Field::Client).trim().to_string(); self.keep_settings(); self.account(); self.fetched.remove("shelves"); let page = self.state.page.clone(); self.show(page); }
+                Event::SignedIn(Ok(true)) => { (self.state.signed_in, self.state.refused, self.state.renew) = (true, false, false); self.stop_watching(); self.raise(); self.wait_for_spotify(); self.to_spotify(); self.settings.client = self.state.typed(Field::Client).trim().to_string(); self.keep_settings(); self.account(); self.fetched.remove("shelves"); let page = self.state.page.clone(); self.show(page); }
                 Event::Picked(field, path) => self.picked(field, path),
                 Event::Installed(result) => self.installed(result),
                 Event::Taken(taken, list) => self.taken(taken, list),
@@ -963,7 +973,7 @@ impl App {
                 Event::Themes => { self.read_theme(); if self.state.page == Page::Setup { self.fill_setup(); } }
                 Event::Update => self.state.update = true,
                 Event::Me(Err(ApiError::Http(403, _))) if self.state.me.uri.is_empty() => (self.state.signed_in, self.state.refused) = (false, true),
-                Event::Tops(_, Err(e)) | Event::Followed(Err(e)) | Event::Me(Err(e)) | Event::Playlists(Err(e)) | Event::Recent(Err(e)) | Event::Shelves(Err(e)) | Event::Fresh(Err(e)) | Event::List(_, _, Err(e)) | Event::Edited(_, Err(e)) | Event::Artist(_, Err(e)) | Event::Found(Err(e)) | Event::Saved(_, Err(e)) | Event::Devices(Err(e)) | Event::Changed(_, Err(e), _) | Event::SignedIn(Err(e)) => {
+                Event::Tops(_, Err(e)) | Event::Followed(Err(e)) | Event::Me(Err(e)) | Event::Playlists(Err(e)) | Event::Recent(Err(e)) | Event::Shelves(Err(e)) | Event::Fresh(Err(e)) | Event::List(_, _, Err(e)) | Event::Edited(_, Err(e)) | Event::Artist(_, Err(e)) | Event::Found(Err(e)) | Event::Saved(_, Err(e)) | Event::Devices(Err(e)) | Event::Changed(_, Err(e), _) | Event::Kept(_, Err(e)) | Event::Made(_, Err(e)) | Event::Dropped(_, Err(e)) | Event::SignedIn(Err(e)) => {
                     let waited = self.play_when.take().is_some();
                     if e == ApiError::SignIn && self.state.signed_in { self.state.signed_in = false; }
                     if e == ApiError::Offline {
@@ -1651,6 +1661,7 @@ impl App {
                 self.state.order = self.settings.orders.get(uri).copied().unwrap_or_default();
                 if !self.state.lists.contains_key(uri) && let Some(list) = self.store.read("lists", uri) { self.state.lists.insert(uri.clone(), list); self.faces(); self.find_files(); }
                 if self.state.signed_in && old(self, uri) { self.refresh(uri); }
+                self.learn_kept(uri);
             }
             Page::Home => if self.state.signed_in {
                 self.find_mixes();
@@ -1661,6 +1672,7 @@ impl App {
             Page::Artist(uri) if self.fetched.get(uri).is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) => { let (uri, name) = (uri.clone(), uri.clone()); self.fetched.insert(uri.clone(), Instant::now()); self.ask(move |api| api.artist(&uri), move |a| Event::Artist(name, a)); }
             _ => {}
         }
+        if let Page::Artist(uri) = &page { self.learn_kept(uri); }
         self.state.page = page;
         self.order_rows();
         self.dirty = true;
@@ -1726,7 +1738,7 @@ impl App {
         if cuts.is_empty() || self.state.away.is_some() && self.unsure(&cuts, at) { return false; }
         let before = self.before.replace(at);
         if let Some((_, to)) = cuts::entered(&cuts, before, at) {
-            if to + 1500 < length { self.seek(to); } else if self.state.now.repeat == Repeat::Track { self.seek(0); } else { self.skip(false); }
+            if to + 1500 < length { self.seek(to); } else if self.state.sleep == Sleep::Song { self.doze(1000); } else if self.state.now.repeat == Repeat::Track { self.seek(0); } else { self.skip(false); }
             return true;
         }
         if let Some(wait) = cuts::wait(&cuts, at).filter(|w| *w < 300) { unsafe { SetTimer(Some(self.window), LEAP, wait.max(10), None); } }
@@ -1988,6 +2000,10 @@ impl App {
         match action {
             Action::Home => self.go(Page::Home),
             Action::Profile | Action::Span(_) | Action::FriendsOn | Action::FriendsOff | Action::FriendsShown | Action::CopyCode | Action::LinkPhone | Action::AddFriend | Action::AddOwner | Action::PlayFriend(_) | Action::Mate(_) | Action::FriendMenu(_) | Action::DropFriend(_) => self.social(action),
+            Action::Keep(_) | Action::NewPlaylist(_) | Action::DropList(_) | Action::DropListNow(_) => self.library(action),
+            Action::SleepMenu => self.sleep_menu(),
+            Action::Sleep(minutes) => self.sleep(minutes),
+            Action::SleepSong => self.sleep_song(),
             Action::Back => self.history(true),
             Action::Forward => self.history(false),
             Action::Open(uri) if uri.contains(":artist:") => self.go(Page::Artist(uri)),
@@ -2047,7 +2063,8 @@ impl App {
             Action::PickPlaylist(uris) => {
                 let uris = if uris.is_empty() { self.chosen_songs() } else { uris };
                 let mine: Vec<Card> = self.state.cards.iter().filter(|c| c.mine == self.state.me.uri).take(18).cloned().collect();
-                self.open_menu(if mine.is_empty() { vec![(tr!("Своих плейлистов нет", "You have no playlists of your own"), "", false, Action::Nothing)] } else { mine.iter().map(|c| (c.name.as_str(), "note16", false, Action::AddTo(c.uri.clone(), uris.clone()))).collect() });
+                let new = (tr!("Новый плейлист", "New playlist"), "plus16", false, Action::NewPlaylist(uris.clone()));
+                self.open_menu(std::iter::once(new).chain(mine.iter().map(|c| (c.name.as_str(), "note16", false, Action::AddTo(c.uri.clone(), uris.clone())))).collect());
             }
             Action::RowMenu(n) if self.state.chosen.len() > 1 && self.state.rows.get(n).is_some_and(|r| self.state.chosen.contains(r)) => self.chosen_menu(),
             Action::RowMenu(n) => if let Some(track) = self.state.track_at(n).cloned() { self.track_menu(&track); },
@@ -2056,7 +2073,8 @@ impl App {
                 let (uri, own) = (list.uri.clone(), list.mine);
                 let mut items = vec![(tr!("Создать микс", "Create mix"), "mix16", false, Action::Mix)];
                 if own { items.extend([(tr!("Добавить треки", "Add tracks"), "plus16", false, Action::Add), (tr!("Найти дубли", "Find duplicates"), "search16", false, Action::Doubles), (tr!("Название и сведения", "Name and details"), "pencil16", false, Action::Details)]); }
-                if uri.starts_with("spotify:") { items.push((tr!("Копировать ссылку", "Copy link"), "link16", false, Action::Copy(uri))); }
+                if uri.starts_with("spotify:") { items.push((tr!("Копировать ссылку", "Copy link"), "link16", false, Action::Copy(uri.clone()))); }
+                if self.state.is_theirs(&uri) { items.push((tr!("Удалить плейлист", "Delete playlist"), "trash16", false, Action::DropList(uri))); }
                 self.open_menu(items);
             },
             Action::ListArrow => if let Some(list) = self.state.list() {
@@ -2080,13 +2098,14 @@ impl App {
             Action::Details => if let Some((name, about)) = self.state.list().map(|l| (l.name.clone(), l.description.clone())) {
                 self.state.inputs.insert(Field::Name, Input::with(&name));
                 self.state.inputs.insert(Field::About, Input::with(&about));
-                (self.state.dialog, self.state.focus) = (true, Some(Field::Name));
+                (self.state.making, self.state.dialog, self.state.focus) = (None, true, Some(Field::Name));
             },
             Action::SaveDetails => {
                 let (name, about) = (self.state.typed(Field::Name).trim().to_string(), self.state.typed(Field::About).trim().to_string());
-                let Page::List(uri) = self.state.page.clone() else { return };
                 if name.is_empty() { return self.say(tr!("Название не может быть пустым", "The name can't be empty")); }
                 (self.state.dialog, self.state.focus) = (false, None);
+                if let Some(songs) = self.state.making.take() { return self.make_playlist(songs, name, about); }
+                let Page::List(uri) = self.state.page.clone() else { return };
                 let (list, change) = (uri.clone(), Change::Edited(name.clone(), about.clone()));
                 self.ask(move |api| api.edit(&uri, &name, &about), move |done| Event::Changed(list, done, change));
             }

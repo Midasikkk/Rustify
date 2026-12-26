@@ -31,6 +31,7 @@ mod store;
 mod surface;
 mod system;
 mod theme;
+mod thumbs;
 mod tray;
 mod update;
 mod ui;
@@ -180,6 +181,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
                     app::SING => app.sing(),
                     app::FADED => app.faded(),
                     app::SOFT => app.softer(),
+                    app::SLEEP => app.slept(),
                     app::TAKEN => app.tell_removal(),
                     app::LEAP => { let _ = KillTimer(Some(window), app::LEAP); app.tick() }
                     _ => app.search(),
@@ -208,6 +210,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, a: WPARAM, b: LP
                 DONE
             }
             _ if message == with(|app| app.taskbar).unwrap_or(0) && message != 0 => { with(|app| app.tray_again()); DONE }
+            _ if message == with(|app| app.button).unwrap_or(0) && message != 0 => { with(|app| app.on_taskbar()); DONE }
+            WM_COMMAND if (a.0 >> 16) as u32 == thumbs::CLICKED => { with(|app| app.act(match a.0 as u32 & 0xffff { thumbs::PREVIOUS => Action::Previous, thumbs::PLAY => Action::PlayPause, _ => Action::Next })); DONE }
             // the cross, Alt+F4 and the menu of the taskbar; WM_CLOSE itself always ends the program
             WM_SYSCOMMAND if a.0 as u32 & 0xfff0 == SC_CLOSE && with(|app| app.vanish()) == Some(true) => DONE,
             WM_CLOSE => {

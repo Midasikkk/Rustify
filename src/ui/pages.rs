@@ -18,6 +18,19 @@ impl Flow<'_, '_> {
         self.y += high + 12.0;
     }
 
+    /// A headline with a small button at the right end of its line.
+    pub(super) fn head_with(&mut self, words: &str, press: &str, action: Action) {
+        let (d, right) = (self.ui.d, columns(self.ui.s).right);
+        if self.sees(34.0) {
+            let area = rect(right - d.width(press, BODY) - 28.0, self.y + 1.0, d.width(press, BODY) + 28.0, 32.0);
+            d.fill(area, 16.0, self.ui.text().fade(0.1));
+            self.ui.glass(area, 16.0, &action);
+            d.text_at(press, BODY, area, self.ui.text(), Align::Center);
+            self.ui.hit(area.cut(self.seen), action);
+        }
+        self.head(words, HEAD);
+    }
+
     pub(super) fn note(&mut self, words: &str) {
         let c = columns(self.ui.s);
         self.ui.d.text(words, BODY, rect(c.left, self.y, c.right - c.left, 24.0), self.ui.dim());
@@ -120,7 +133,7 @@ pub fn home(ui: &Ui) {
         if shelves.mixes.len() < 6 { f.note(tr!("Вставь в поиск ссылку на микс из Spotify, и он останется здесь", "Paste a link to a Spotify mix into the search to keep it here")); }
         if !shelves.mixes.is_empty() { f.tiles(&shelves.mixes); }
         if !shelves.fresh.is_empty() { f.head(tr!("Тебе может понравиться", "You may like"), HEAD); f.cards(&shelves.fresh, 116.0); }
-        f.head(tr!("Плейлисты", "Playlists"), HEAD);
+        f.head_with(tr!("Плейлисты", "Playlists"), tr!("Новый плейлист", "New playlist"), Action::NewPlaylist(vec![]));
         let mut cards = vec![Card { uri: LIKED.into(), name: tr!("Любимые треки", "Liked Songs").into(), below: ui.s.me.name.clone(), ..Default::default() }];
         if let Some(own) = ui.s.lists.get(crate::own::OWN).filter(|l| !l.tracks.is_empty()) { cards.push(Card { uri: own.uri.clone(), name: own.title().into(), below: tracks(own.total), cover: own.cover.clone(), ..Default::default() }); }
         cards.extend(ui.s.cards.iter().cloned());
@@ -172,6 +185,10 @@ pub fn artist(ui: &Ui, uri: &str) {
     let Some((card, albums)) = ui.s.artists.get(uri) else { return absent(ui) };
     flow(ui, |f| {
         f.head(&card.name, style(Face::Heavy, 32));
+        let kept = ui.s.is_kept(uri);
+        let (words, action) = if ui.s.renew { (tr!("Войти снова, чтобы подписаться", "Log in again to follow"), Action::SignIn) } else { (if kept { tr!("В подписках", "Following") } else { tr!("Подписаться", "Follow") }, Action::Keep(uri.into())) };
+        profile::pill(f, words, columns(ui.s).left, f.y, !kept, action);
+        f.y += 60.0;
         f.head(tr!("Альбомы и синглы", "Albums and singles"), HEAD);
         f.cards(albums, 156.0);
     });

@@ -209,10 +209,11 @@ pub fn details(ui: &Ui) {
     d.fill(area, 8.0, ui.t.card.into());
     ui.hit(area, Action::Nothing);
     let (x, wide) = (area.x + 24.0, area.w - 48.0);
-    d.text(tr!("Название и сведения", "Name and details"), crate::assets::style(Face::Title, 24), rect(x, area.y + 20.0, wide, 32.0), ui.text());
+    let new = ui.s.making.is_some();
+    d.text(if new { tr!("Новый плейлист", "New playlist") } else { tr!("Название и сведения", "Name and details") }, crate::assets::style(Face::Title, 24), rect(x, area.y + 20.0, wide, 32.0), ui.text());
     field(ui, Field::Name, rect(x, area.y + 68.0, wide, 44.0), tr!("Название", "Name"));
     field(ui, Field::About, rect(x, area.y + 124.0, wide, 44.0), tr!("Описание", "Description"));
-    let next = pill(ui, tr!("Сохранить", "Save"), area.right() - 24.0, area.y + 196.0, true, Action::SaveDetails);
+    let next = pill(ui, if new { tr!("Создать", "Create") } else { tr!("Сохранить", "Save") }, area.right() - 24.0, area.y + 196.0, true, Action::SaveDetails);
     pill(ui, tr!("Отмена", "Cancel"), next, area.y + 196.0, false, Action::CloseDialog);
 }
 

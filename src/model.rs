@@ -422,8 +422,14 @@ pub enum Action {
     Wave, SaveCut, CutEnd(bool), Look, DeleteCut, TryCut, CloseCut,
     EditSong(String), PickCover, PasteCover, SaveSong, Shift(i32),
     Profile, Span(usize), FriendsOn, FriendsOff, FriendsShown, CopyCode, LinkPhone, AddFriend, AddOwner, PlayFriend(String), Mate(String), FriendMenu(String), DropFriend(String),
+    /** an album, a playlist or an artist in the library */ Keep(String), NewPlaylist(Vec<String>), DropList(String), DropListNow(String),
+    SleepMenu, /** minutes; 0: not any more */ Sleep(u32), SleepSong,
     Focus(Field), SaveDetails, CloseMenu, CloseDialog, /** beside an open dialog, which closes it */ Behind, Nothing,
 }
+
+/// When the music turns itself off: never, at this moment (milliseconds), at the end of the song.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sleep { #[default] Off, At(u64), Song }
 
 /// Something that the quick search has found: a playlist, or a song and its list.
 #[derive(Clone, Debug, PartialEq)]
@@ -463,7 +469,8 @@ pub struct State {
     pub cached: std::collections::HashSet<String>, // tracks that were played here
     pub files: HashMap<String, std::path::PathBuf>, // where the tracks from the disk lie
     pub busy: bool, pub limit: Option<std::time::Instant>, /* until then Spotify answers no more questions of some kind */ pub unfound: bool, pub signed_in: bool, pub me: Card, pub people: BTreeMap<String, String>, pub message: String,
-    pub inputs: HashMap<Field, Input>, pub focus: Option<Field>, pub caret_hidden: bool, pub menu: Option<Menu>, pub dialog: bool,
+    pub inputs: HashMap<Field, Input>, pub focus: Option<Field>, pub caret_hidden: bool, pub menu: Option<Menu>, pub dialog: bool, pub making: Option<Vec<String>>, // the dialog is for a new playlist with these songs
+    pub kept: HashMap<String, bool>, pub renew: bool, // what is in the library, as far as it is known; the sign-in is an older one that does not allow to change it
     pub picking: bool, pub pick_at: Option<(f32, f32)>, // the user looks for the page that Rustify shall open with; where the little window for it was moved to: its middle and its top
     pub first: bool, pub no_key: bool, pub unpaired: bool, pub site: bool, pub have: bool, pub refused: bool, pub guest: bool, pub hello: Option<f32>, // the first start: what Soloist still needs; a page of Spotify's site was opened for the step; the user has already what the step wants; the account is not allowed to use the Spotify app; that app belongs to a friend; how many seconds the greeting has lasted
     pub spotify: bool, pub slow: bool, // the app of Spotify is on this computer; it was not connected for a minute
@@ -471,6 +478,7 @@ pub struct State {
     pub update: bool, pub ask_update: bool, pub news: (String, Vec<String>), // a new version lies ready; the question about it is open; its number and what is new in it
     pub parts: Parts, pub cuts: Vec<crate::cuts::Cut>, pub cutter: Option<crate::cuts::Cutter>, pub wave: crate::listen::Wave, pub rough: Vec<u8>, // of the song that plays
     pub editing: Option<(String, String)>, // the file whose name and cover are being changed: its address and the cover
+    pub sleep: Sleep,
     pub shift: i32, // milliseconds by which the lyrics of this song come later than written
     pub mouse: (f32, f32), pub hits: Vec<(crate::draw::Rect, Action)>, pub hover: Vec<(Action, f32)>, pub now_ms: u64, // hover: what is lit by the mouse, and how much
 }
@@ -484,6 +492,10 @@ impl State {
     }
     /// The steps of the first start have the whole window for themselves.
     pub fn starting(&self) -> bool { self.first && (self.no_key || !self.signed_in || self.unpaired) && !self.mini && !self.cinema }
+    /// Whether an album, a playlist or an artist is in the user's library.
+    pub fn is_kept(&self, uri: &str) -> bool { if uri.contains(":playlist:") { self.cards.iter().any(|c| c.uri == uri) } else { self.kept.get(uri).copied().unwrap_or(false) } }
+    /// Whether the user has made this playlist; one that is only shared with them they cannot delete.
+    pub fn is_theirs(&self, uri: &str) -> bool { !self.me.uri.is_empty() && self.cards.iter().any(|c| c.uri == uri && c.mine == self.me.uri) }
     pub fn list(&self) -> Option<&List> { if let Page::List(uri) = &self.page { self.lists.get(uri) } else { None } }
     /// What the open page is called; empty while it is not known yet.
     pub fn page_name(&self) -> &str { self.name_of(&self.page) }
@@ -662,6 +674,12 @@ pub fn song() -> State {
         let list = state.lists.remove("demo").unwrap();
         state.lists.insert(LIKED.into(), List { uri: LIKED.into(), mine: false, kind: "Плейлист".into(), ..list });
         (state.page, state.now.context) = (Page::List(LIKED.into()), crate::ui::playlist::context_of(LIKED, &state.me.uri));
+    }
+    if step("--library") { // with a made-up Spotify at RUSTIFY_API: an account that has a playlist and follows somebody
+        state.me.uri = "anya".into();
+        let mine = |n: usize, name: &str, of: &str| Card { uri: format!("spotify:playlist:{}", n.to_string().repeat(22)), name: name.into(), below: of.into(), mine: of.into(), cover: state.lists["demo"].tracks[n].cover.clone(), ..Default::default() };
+        state.cards = vec![mine(3, "Дорога домой", "anya"), mine(4, "Чужой плейлист", "kot")];
+        state.page = Page::Home;
     }
     if step("--hello") { (state.first, state.no_key, state.hello) = (true, true, Some(0.0)); }
     state

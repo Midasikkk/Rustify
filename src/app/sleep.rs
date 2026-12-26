@@ -1,0 +1,49 @@
+//! The timer that turns the music off: after some minutes, or at the end of the song.
+use super::*;
+
+const LONG: u32 = 8000; // milliseconds: so slowly the sound goes when the time is over
+const END: u32 = 3000; // the same at the end of a song
+
+impl App {
+    pub(super) fn sleep_menu(&mut self) {
+        let now = sky::now_ms() as u64;
+        let mut items = vec![(tr!("Выключить музыку", "Turn the music off").to_string(), "", false, Action::Nothing)];
+        items.extend([15, 30, 45, 60, 120].map(|m| (if m < 60 { trf!("Через {} минут", "In {} minutes", m) } else if m == 60 { tr!("Через час", "In an hour").to_string() } else { tr!("Через 2 часа", "In 2 hours").to_string() }, "clock16", false, Action::Sleep(m))));
+        items.push((tr!("После этого трека", "After this track").into(), "note16", self.state.sleep == Sleep::Song, Action::SleepSong));
+        if let Sleep::At(end) = self.state.sleep { items.push((trf!("Отменить, осталось {} мин.", "Cancel, {} min left", end.saturating_sub(now).div_ceil(60_000).max(1)), "cross16", false, Action::Sleep(0))); }
+        self.open_menu(items.iter().map(|(words, icon, on, action)| (words.as_str(), *icon, *on, action.clone())).collect());
+    }
+
+    pub(super) fn sleep(&mut self, minutes: u32) {
+        self.state.sleep = if minutes == 0 { Sleep::Off } else { Sleep::At(sky::now_ms() as u64 + minutes as u64 * 60_000) };
+        unsafe { if minutes == 0 { let _ = KillTimer(Some(self.window), SLEEP); } else { SetTimer(Some(self.window), SLEEP, minutes * 60_000 - LONG, None); } }
+        if minutes == 0 { self.say(tr!("Таймер отменён", "The timer is off")); } else { self.say(&trf!("Музыка плавно выключится через {} мин.", "The music will fade out in {} min", minutes)); }
+    }
+    pub(super) fn sleep_song(&mut self) {
+        let on = self.state.sleep != Sleep::Song;
+        unsafe { let _ = KillTimer(Some(self.window), SLEEP); }
+        self.state.sleep = if on { Sleep::Song } else { Sleep::Off };
+        self.say(if on { tr!("Музыка выключится, когда трек закончится", "The music will stop when this track ends") } else { tr!("Таймер отменён", "The timer is off") });
+    }
+
+    /// The timer: the time is over.
+    pub fn slept(&mut self) {
+        unsafe { let _ = KillTimer(Some(self.window), SLEEP); }
+        self.doze(LONG);
+    }
+    /// While a song plays: whether it is just ending and the music has to stop with it.
+    pub(super) fn song_ends(&mut self, at: u32, length: u32) -> bool {
+        if self.state.sleep != Sleep::Song || !self.state.now.playing || length == 0 || self.start_uri.is_some() || at + END + 600 < length { return false; }
+        self.doze(END);
+        true
+    }
+    /// The sound goes slowly, then it is a pause as any other.
+    pub(super) fn doze(&mut self, ms: u32) {
+        self.state.sleep = Sleep::Off;
+        self.dirty = true;
+        if !self.state.now.playing { return; }
+        let soft = self.state.away.is_none() && (self.file.is_some() || self.active && self.start_uri.is_none());
+        if soft { self.soften_in(false, ms); self.stop_clock(); } else { self.play_pause(); }
+        self.say(tr!("Музыка выключена по таймеру. Спокойной ночи", "The timer turned the music off. Good night"));
+    }
+}
