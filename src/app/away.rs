@@ -7,8 +7,8 @@ impl App {
 
     /// Another device has begun to play.
     pub(super) fn follow(&mut self) {
-        self.play_when = None; // a mix that is still being made must not take the music back
         if self.state.away.is_some() { return; }
+        self.play_when = None; // a mix that is still being made must not take the music back
         (self.fade, self.next_waits, self.faded, self.mute) = (None, false, false, None);
         self.state.away = Some(String::new());
         self.left.clear();
