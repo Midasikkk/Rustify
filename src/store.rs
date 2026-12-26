@@ -50,7 +50,7 @@ fn write(file: &Path, bytes: &[u8]) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub guest: bool, // the Client ID came with the invitation of a friend
-    pub client: String, pub theme: String, pub quality: u8, pub normalize: bool, pub level: u8, pub device: String, pub exclusive: bool, pub cache_gb: u16, pub volume: u8, pub place: Option<[i32; 4]>, pub maximized: bool, pub page: String, pub folded: bool,
+    pub client: String, pub theme: String, pub quality: u8, pub normalize: bool, pub level: u8, pub device: String, pub exclusive: bool, pub cache_gb: u16, pub autoplay: bool, pub volume: u8, pub place: Option<[i32; 4]>, pub maximized: bool, pub page: String, pub folded: bool,
     pub people: BTreeMap<String, String>, pub orders: BTreeMap<String, Sort>, pub columns: [bool; 6], pub fade: u16, pub keys: [Option<Combo>; 6], pub around: Around, pub stars_beat: bool, pub strip: Option<[i32; 2]>,
     pub english: bool, pub meaning: bool, pub reading: bool, // the latter two stand under the lyrics
     pub tray: bool, pub tray_told: bool, // the cross puts the window into the tray; that was explained once
@@ -59,7 +59,7 @@ pub struct Settings {
     pub discord_all: bool, // else only files are told to Discord: it has the songs of Spotify from Spotify itself
 }
 impl Default for Settings {
-    fn default() -> Settings { Settings { meaning: false, reading: false, tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, normalize: true, level: 1, device: String::new(), exclusive: false, cache_gb: 10, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true, false], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
+    fn default() -> Settings { Settings { meaning: false, reading: false, tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, normalize: true, level: 1, device: String::new(), exclusive: false, cache_gb: 10, autoplay: true, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true, false], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
 }
 
 impl Settings {
@@ -79,6 +79,7 @@ impl Settings {
                 (_, "level") => s.level = value.parse().unwrap_or(1).min(2),
                 (_, "device") => s.device = value.into(),
                 (_, "exclusive") => s.exclusive = value == "on",
+                (_, "autoplay") => s.autoplay = value != "off",
                 (_, "cache") => s.cache_gb = value.parse().unwrap_or(10),
                 (_, "volume") => s.volume = value.parse().unwrap_or(50).min(100),
                 (_, "place") => s.place = value.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<i32>>().try_into().ok(),
@@ -119,6 +120,7 @@ impl Settings {
         if self.guest { text.insert_str(0, "guest = yes\n"); }
         for (on, name) in [(self.meaning, "meaning"), (self.reading, "reading")] { if on { text.insert_str(0, &format!("{name} = on\n")); } }
         if !self.tray { text.insert_str(0, "tray = off\n"); }
+        if !self.autoplay { text.insert_str(0, "autoplay = off\n"); }
         if !self.normalize { text.insert_str(0, "normalize = off\n"); }
         if self.level != 1 { text.insert_str(0, &format!("level = {}\n", self.level)); }
         if !self.device.is_empty() { text.insert_str(0, &format!("device = {}\n", self.device)); }
@@ -149,6 +151,7 @@ mod tests {
         (s.around, s.stars_beat, s.fade, s.strip, s.discord_all, s.english, s.friends, s.start) = (Around::Ring, false, 1500, Some([-5, 40]), true, true, Some(false), Start::at(Page::List("spotify:album:b".into()), " A =\nb "));
         (s.keys[1], s.keys[2], s.tray, s.tray_told, s.normalize) = (Some((6, 0x78)), None, false, true, false);
         (s.level, s.device, s.exclusive, s.cache_gb) = (2, "{0.0.0.00000000}.{a}".into(), true, 0);
+        s.autoplay = false;
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("\u{feff}volume = 900\nplace = 1 2\nrubbish"), Settings { volume: 50, ..Default::default() });
     }

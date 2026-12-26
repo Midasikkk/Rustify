@@ -122,6 +122,7 @@ impl App {
         (setup.level, setup.device, setup.exclusive, setup.cache_gb) = (self.settings.level, self.settings.device.clone(), self.settings.exclusive, self.settings.cache_gb);
         let follow = crate::account::read(&self.folder.join("soloist"));
         (setup.follow_flow, setup.gapless, setup.devices) = (follow.flow, follow.gapless, crate::listen::outputs());
+        setup.autoplay = self.settings.autoplay;
         (setup.quality, setup.normalize, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.normalize, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
         self.dirty = true;
     }

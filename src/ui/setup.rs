@@ -98,6 +98,8 @@ fn sound(page: &mut Page) {
     ui.d.text_at(&words, BODY.even(), rect(page.left, page.y, page.wide, 28.0), ui.text(), Align::Right);
     page.y += 32.0;
     page.switch(tr!("Без пауз между треками", "Gapless playback"), setup.gapless, Action::Gapless);
+    page.switch(tr!("Автовоспроизведение", "Autoplay"), setup.autoplay, Action::Autoplay);
+    page.note(tr!("Когда плейлист или альбом закончился, играет микс из похожей музыки", "When a playlist or an album is over, a mix of similar music plays"));
     page.y += 24.0;
     page.head(tr!("Плавная пауза", "Smooth pause"));
     page.note(tr!("За сколько звук затихает на паузе и возвращается обратно", "How long the sound takes to fade out on pause and come back"));

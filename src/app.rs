@@ -1204,6 +1204,9 @@ impl App {
                 _ => {}
             }
         }
+        // the list is over: similar music goes on
+        let stops = match &heard { Heard::Playing(playing) => !playing, Heard::Playback(p) => !p.playing, _ => false };
+        if stops && let Some(mix) = self.after_the_end() { self.stop_clock(); return self.play_list(&mix); }
         // the song is over and a file follows, but Spotify goes on with its own next one
         let current = self.state.now.track.as_ref().filter(|_| self.start_uri.is_none() && self.active && self.state.now.playing);
         let other = match &heard { Heard::Track(t) => current.is_some_and(|c| c.uri != t.uri), Heard::Playback(p) => current.is_some_and(|c| p.track.as_ref().is_none_or(|t| t.uri != c.uri)), _ => false };
@@ -1423,6 +1426,15 @@ impl App {
     fn next_in_order(&self, back: bool) -> Option<Track> { self.in_order(back, 1).pop() }
     /// The song at the head of the queue, if the user has put it there.
     fn queued_by_user(&self) -> Option<&Track> { self.state.queue.iter().find(|q| q.1 && Some(&q.0.uri) != self.stale.as_ref()).map(|q| &q.0).filter(|t| Some(&t.uri) != self.ours.as_ref()) }
+    /// The mix that follows, if Soloist has stopped because the last song is over.
+    fn after_the_end(&self) -> Option<String> {
+        let (now, length) = (&self.state.now, self.state.length());
+        let over = self.settings.autoplay && self.active && now.playing && now.repeat == Repeat::Off && self.start_uri.is_none() && self.state.next.is_none()
+            && self.state.away.is_none() && self.state.with.is_none() && !self.pair.led && length > 0 && self.state.position() + 5000 >= length;
+        let track = now.track.as_ref().filter(|t| over && !t.uri.starts_with("spotify:episode:"))?;
+        Some(format!("{}{}", mixes::MIX, track.artists.first()?.uri.strip_prefix("spotify:artist:")?))
+    }
+
     fn queue_ours(&mut self, uri: &str) {
         self.ours = Some(uri.into());
         // the same song once more: nothing tells that it has begun
@@ -1581,7 +1593,7 @@ impl App {
         if good.is_empty() && (list.kind != "Плейлист" || uri == LIKED) { return self.say(tr!("Здесь пока нечего играть", "Nothing to play here yet")); }
         // by chance, but not the same one again
         let other: Vec<&Track> = good.iter().copied().filter(|t| self.state.now.track.as_ref().is_none_or(|now| now.uri != t.uri)).collect();
-        let good = if self.state.now.shuffle && !other.is_empty() { other } else { good };
+        let good = if (self.state.now.shuffle || uri.starts_with(mixes::MIX)) && !other.is_empty() { other } else { good };
         if self.state.now.shuffle { self.state.mix.clear(); } // a new round
         let pick = if good.is_empty() { None } else { Some(good[if self.state.now.shuffle { sky::now_ms() as usize % good.len() } else { 0 }].uri.clone()) };
         self.start(context, pick, 0);
@@ -1909,7 +1921,7 @@ impl App {
                 self.state.setup.fade = self.settings.fade;
             },
             Bar::Flow => if let Some(area) = self.state.hits.iter().find(|h| h.1 == Action::Slide(bar)).map(|h| h.0.grow(-6.0)) {
-                self.state.setup.follow_flow = (part(area, true) * 12.0 / 100.0).round() as u32 * 1000;
+                self.state.setup.follow_flow = (part(area, true) * 12.0).round() as u32 * 1000;
             },
             Bar::Hue | Bar::Shade => if let Some(area) = self.state.hits.iter().find(|h| h.1 == Action::Slide(bar)).map(|h| h.0.grow(-ui::setup::REACH)) {
                 let at = (part(area, true), part(area, false));
@@ -2249,6 +2261,7 @@ impl App {
             Action::Output(id) => if id != self.settings.device { self.settings.device = id; self.restart_sound(None); },
             Action::Exclusive => { self.settings.exclusive ^= true; self.restart_sound(None); }
             Action::CacheSize(gb) => if gb != self.settings.cache_gb { self.settings.cache_gb = gb; self.restart_sound(None); },
+            Action::Autoplay => { self.settings.autoplay ^= true; self.state.setup.autoplay = self.settings.autoplay; self.keep_settings(); }
             Action::Gapless => self.restart_sound(Some(crate::account::Follow { flow: self.flow, gapless: !self.state.setup.gapless })),
             Action::StartWith(start) => self.start_with(start),
             Action::PickStart => (self.state.picking, self.state.pick_at) = (true, None),
