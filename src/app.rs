@@ -1555,7 +1555,13 @@ impl App {
             return;
         }
         if self.state.now.playing { if self.active && self.start_uri.is_none() { self.soften(false); } else { self.send(Command::Pause); } self.stop_clock(); }
-        else if self.active && self.start_uri.is_none() && self.state.now.track.as_ref().is_none_or(|t| !t.local) { self.soften(true); self.send(Command::Play(None)); self.set_playing(true); }
+        else if self.active && self.start_uri.is_none() && self.state.now.track.as_ref().is_none_or(|t| !t.local) {
+            // still fading out: Soloist has not stopped and will not say where the song is
+            if let Some(gone) = self.fade.as_ref().filter(|f| f.goes()).map(|f| f.since()) { self.state.now.position = Position { ms: self.state.now.position.ms + gone, at: sky::now_ms() as u64, moving: true }; }
+            self.soften(true);
+            self.send(Command::Play(None));
+            self.set_playing(true);
+        }
         else if let Some(track) = &self.state.now.track { self.start(self.state.now.context.clone(), Some(track.uri.clone()), self.state.position()); }
         else if let Page::List(uri) = self.state.page.clone() { self.play_list(&uri); }
     }

@@ -30,7 +30,8 @@ impl Clock {
 /// A row of a line and the way of the light through it: `(milliseconds, place)`.
 struct Row { top: f32, high: f32, way: Vec<(f32, f32)> }
 
-struct Verse { root: IDCompositionVisual2, y: Glide, light: Glide, sung: bool, whole: IDCompositionVisual2, surface: IDCompositionSurface }
+/// A line in the window. `sung`: it is built of the pieces that let the light through; `again`: they are for a clock that is not right any more.
+struct Verse { root: IDCompositionVisual2, y: Glide, light: Glide, sung: bool, again: bool, whole: IDCompositionVisual2, surface: IDCompositionSurface }
 
 struct Song {
     key: String, look: Look, root: IDCompositionVisual2, lines: Vec<Line>, places: Vec<(f32, f32)>, shown: HashMap<usize, Verse>,
@@ -242,7 +243,7 @@ impl Song {
                 opacity(&whole, if sung { self.look.dim } else { light })?;
                 let start = Glide::still(self.places[i].0 - old);
                 unsafe { root.SetOffsetY2(self.px(start.to() - ROOM + self.look.area.y).round())?; }
-                self.shown.insert(i, Verse { root, y: start, light: Glide::still(if sung { self.look.dim } else { light }), sung: false, whole, surface });
+                self.shown.insert(i, Verse { root, y: start, light: Glide::still(if sung { self.look.dim } else { light }), sung: false, again: false, whole, surface });
             }
             // the lines below follow one after the other, as if they hung on each other
             let after = match (self.current, first) { (Some(c), Some(_)) if push < 0.5 => (i as f32 - c as f32).clamp(0.0, 7.0) * 0.028, _ => 0.0 };
@@ -260,7 +261,8 @@ impl Song {
                     } else { verse.root.SetOffsetY2(((there + top) * scale).round())?; }
                 }
             }
-            if sung && !verse.sung {
+            let again = std::mem::take(&mut verse.again);
+            if sung && (again || !verse.sung) {
                 verse.sung = true;
                 let from = verse.light.at(now).0;
                 verse.light = Glide::still(1.0);
@@ -365,7 +367,7 @@ impl Verses {
         let same = match (song.clock, clock) { (Clock::Runs { zero: a }, Clock::Runs { zero: b }) => (a - b).abs() < 0.012, (a, b) => a == b };
         if !same || first {
             song.clock = clock;
-            for verse in song.shown.values_mut() { if verse.sung { verse.sung = false; verse.light = Glide::still(song.look.dim); } }
+            for verse in song.shown.values_mut() { if verse.sung { verse.again = true; verse.light = Glide::still(song.look.dim); } }
         }
         let current = current(&song.lines, song.clock.ms());
         let old = song.scroll;
@@ -418,5 +420,40 @@ impl Verses {
             if let Some(verse) = song.shown.get_mut(&i).filter(|v| !v.sung) { verse.light.go(light, 0.16, 0.0, 0.6); fade(&verse.whole, &verse.light.curve(composition)?)?; }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_WARP, Direct3D11::*, Dxgi::IDXGIDevice};
+    use windows::core::Interface;
+
+    fn device(assets: &Assets) -> IDCompositionDesktopDevice {
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, None).unwrap();
+            DCompositionCreateDevice2(&assets.factory.CreateDevice(&device.unwrap().cast::<IDXGIDevice>().unwrap()).unwrap()).unwrap()
+        }
+    }
+    const LOOK: Look = Look { area: Rect { x: 0.0, y: 0.0, w: 300.0, h: 400.0 }, style: crate::ui::BODY_BOLD, line: 24.0, gap: 12.0, top: 10.0, light: Color([255; 3], 1.0), dim: 0.5, large: false, scale: 1.0 };
+    fn at(ms: f64) -> Clock { Clock::Runs { zero: motion::now() - ms / 1000.0 } }
+
+    #[test]
+    fn a_line_goes_dark_when_the_song_jumps_away() {
+        let assets = Assets::load(std::path::Path::new("assets/spotify")).unwrap();
+        let composition = device(&assets);
+        let lines: Vec<Line> = (0..5).map(|n| Line { from: n * 3000, to: n * 3000 + 2900, words: vec![(n * 3000, "one ".into()), (n * 3000 + 1000, "two".into())] }).collect();
+        let mut verses = Verses::create(&composition).unwrap();
+        verses.show(&composition, &assets, "a", &lines, LOOK, at(1000.0)).unwrap();
+        verses.follow(&composition, &assets, at(1000.0), false, true).unwrap();
+        // the user goes on; the clock is put right just as the next line begins; the user goes back
+        for (ms, old, new) in [(7000.0, 0, 2), (9020.0, 2, 3), (4000.0, 3, 1)] {
+            verses.follow(&composition, &assets, at(ms), false, false).unwrap();
+            let shown = &verses.song.as_ref().unwrap().shown;
+            assert!(shown[&new].sung && !shown[&old].sung);
+            assert!(shown[&old].light.ends() > motion::now(), "line {old} was left as it was at {ms}"); // it goes dark
+        }
     }
 }

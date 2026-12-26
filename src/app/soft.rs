@@ -9,6 +9,8 @@ pub struct Fade { begin: Instant, up: bool, from: f32, level: f32, quiet: bool, 
 impl Fade {
     /// Whether the sound still fades out: what Soloist says of its own state meanwhile is old.
     pub fn goes(&self) -> bool { !self.up && !self.quiet }
+    /// Milliseconds since it began.
+    pub fn since(&self) -> u32 { self.begin.elapsed().as_millis() as u32 }
 }
 
 /// Spotify's volume at a level of the fade. The sound itself follows the square of the level, which the ear takes for an even way; Spotify's scale has 2 % for every decibel.
