@@ -36,7 +36,7 @@ impl App {
     }
     /// While a song plays: whether it is just ending and the music has to stop with it.
     pub(super) fn song_ends(&mut self, at: u32, length: u32) -> bool {
-        if self.state.sleep != Sleep::Song || !self.state.now.playing || self.start_uri.is_some() || !ends(at, length, if self.file.is_some() { 0 } else { FLOW }) { return false; }
+        if self.state.sleep != Sleep::Song || !self.state.now.playing || self.start_uri.is_some() || !ends(at, length, if self.file.is_some() { 0 } else { self.flow }) { return false; }
         self.doze(END);
         true
     }
@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn it_is_silent_before_the_next_song() {
         let first = |flow| (0..261).map(|s| s * 1000 + 999).find(|at| ends(*at, 261_013, flow)).unwrap();
-        assert!(first(FLOW) + END <= 261_013 - FLOW && first(0) + END <= 261_013);
-        assert!(!ends(200_000, 261_013, FLOW) && !ends(5000, 0, FLOW));
+        assert!(first(3000) + END <= 261_013 - 3000 && first(0) + END <= 261_013);
+        assert!(!ends(200_000, 261_013, 3000) && !ends(5000, 0, 3000));
     }
 }

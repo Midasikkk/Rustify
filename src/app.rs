@@ -70,7 +70,6 @@ pub const FRIENDS: usize = 15;
 pub const ENDED: usize = 16;
 pub const COVER: usize = 17;
 const PATIENCE: Duration = Duration::from_millis(400); // so long the cover before may stay while the new one is on its way
-const FLOW: u32 = 3000; // the songs flow into each other for three seconds, as it is set in the user's Spotify
 fn waits() -> &'static str { tr!("Spotify не отдаёт музыку, жду", "Spotify isn't sending the music, waiting") }
 const DRY: Duration = Duration::from_secs(8); // silence for so long is hardly a part of a song
 fn no_file() -> &'static str { tr!("Файла этого трека нет в папках «Музыка» и «Загрузки»", "This track's file is not in your Music or Downloads folder") }
@@ -91,7 +90,7 @@ pub struct App {
     asked: usize, fetched: HashMap<String, Instant>, disc: Disc, lights: HashMap<String, Color>, light: Option<Color>, late: Option<(String, Instant)>, unseen: bool, side_height: f32, page_height: f32, bars: Option<((f32, f32), Rect)>, seen: Option<Seen>, toward: f32, backward: bool,
     scroll_to: f32, side_to: f32, frame: Instant, touched: Option<Instant>, glowing: bool, second: u32,
     pressed: Option<Action>, drag: Option<Bar>, ours: Option<String>, stale: Option<String>, next_waits: bool, start_uri: Option<String>, started: Instant, begin: u32, ignored: Option<Box<Playback>>, last_kept: Instant, loud: Instant,
-    full: Option<window::Stand>, before_mini: Option<window::Stand>, mute: Option<u8>, still: Option<Instant>, measured: Instant, frozen: Option<(Position, Position)>, waits: bool, resume: Option<(String, u32)>,
+    full: Option<window::Stand>, before_mini: Option<window::Stand>, mute: Option<u8>, still: Option<Instant>, measured: Instant, frozen: Option<(Position, Position)>, waits: bool, resume: Option<(String, u32)>, flow: u32, // how long the songs flow into each other, as it is set in the account
     panel: Option<Panel>, discord: Discord, offline: bool, gave_up: bool, changed: Vec<String>, liked_name: String, liked: Option<(Instant, Option<HashSet<String>>)>,
     file: Option<FileSound>, file_number: usize, faded: bool,
     glass: [Vec<Rect>; 2], gleam: bool, // where the light follows the mouse, in the window and on the sheets; whether the mouse has moved there
@@ -128,7 +127,7 @@ impl App {
         let now = Instant::now();
         let mut app = App { spell: None, pair: Default::default(), worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
-            scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
+            scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, flow: 0, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
         app.side_to = app.state.side_scroll;
         let folder = app.store.folder.clone();
@@ -169,7 +168,7 @@ impl App {
         self.show(self.settings.first_page());
         if self.state.signed_in { self.account(); }
         let post = self.post.clone();
-        self.sound = Some(Sound::start(self.folder.join("soloist"), self.settings.quality, self.settings.normalize, move |heard| post.send(Event::Sound(heard))));
+        self.sound = Some(Sound::start(self.folder.join("soloist"), self.settings.sound(), move |heard| post.send(Event::Sound(heard))));
         self.state.no_key = !crate::soloist::has_key(&self.folder.join("soloist"));
         self.state.first = self.state.no_key;
         self.state.hello = self.state.first.then_some(0.0);
@@ -639,7 +638,7 @@ impl App {
         self.measured = Instant::now();
         let position = self.state.now.position;
         self.frozen.take_if(|f| f.1 != position); // another song or another moment of it
-        let silent = !position.moving && self.frozen.is_none() || crate::listen::loud() == Some(0.0);
+        let silent = !position.moving && self.frozen.is_none() || !self.settings.exclusive && crate::listen::loud() == Some(0.0); // alone on the device it is not seen in the mixer
         if !silent {
             if let Some((counted, _)) = self.frozen { self.state.now.position = counted; } // Soloist has counted on
             return self.sounds();
@@ -753,14 +752,14 @@ impl App {
         if self.state.with.is_some() { return; } // the friend says what comes
         // the list is shown in another order than Spotify's: the next song goes to the queue shortly before the end
         let left = track.ms.saturating_sub(at);
-        if self.fade.is_none() && !(FLOW..FLOW + 1800).contains(&left) { self.unfade(); }
-        if track.ms > 0 && left < 10_000 && self.state.now.repeat != Repeat::Track && self.ours.is_none() && self.queued_by_user().is_none() && let Some(next) = self.next_ours() {
+        if self.fade.is_none() && !(self.flow..self.flow + 1800).contains(&left) { self.unfade(); }
+        if track.ms > 0 && left < self.flow + 7000 && self.state.now.repeat != Repeat::Track && self.ours.is_none() && self.queued_by_user().is_none() && let Some(next) = self.next_ours() {
             if !next.local { return self.queue_ours(&next.uri); }
             // a file follows: the song fades out before Spotify can let its own next one flow in
-            if left < FLOW + 300 { return self.start(self.state.now.context.clone(), Some(next.uri), 0); }
-            if left < FLOW + 1800 {
+            if left < self.flow + 300 { return self.start(self.state.now.context.clone(), Some(next.uri), 0); }
+            if left < self.flow + 1800 {
                 (self.faded, self.loud) = (true, Instant::now());
-                self.send(Command::Volume((self.settings.volume as u32 * (left - FLOW - 300) / 1500) as u8));
+                self.send(Command::Volume((self.settings.volume as u32 * (left - self.flow - 300) / 1500) as u8));
             }
         }
     }
@@ -1211,7 +1210,10 @@ impl App {
         if other && self.state.with.is_none() && self.state.position() + 10_000 > current.map_or(0, |c| c.ms) && self.queued_by_user().is_none() && self.state.now.repeat != Repeat::Track
             && let Some(next) = self.next_ours().filter(|t| t.local) { return self.start(self.state.now.context.clone(), Some(next.uri), 0); }
         match heard {
-            Heard::Ready => if let Some((uri, ms)) = self.resume.take() { self.start(self.state.now.context.clone(), Some(uri), ms); },
+            Heard::Ready => {
+                self.flow = crate::account::read(&self.folder.join("soloist")).flow;
+                if let Some((uri, ms)) = self.resume.take() { self.start(self.state.now.context.clone(), Some(uri), ms); }
+            }
             Heard::Auth { signed_in, active } => {
                 self.set_active(active);
                 let before = std::mem::replace(&mut self.state.unpaired, !signed_in && self.state.first);
@@ -1906,6 +1908,9 @@ impl App {
                 self.settings.fade = (part(area, true) * FADE as f32 / 100.0).round() as u16 * 100;
                 self.state.setup.fade = self.settings.fade;
             },
+            Bar::Flow => if let Some(area) = self.state.hits.iter().find(|h| h.1 == Action::Slide(bar)).map(|h| h.0.grow(-6.0)) {
+                self.state.setup.follow_flow = (part(area, true) * 12.0 / 100.0).round() as u32 * 1000;
+            },
             Bar::Hue | Bar::Shade => if let Some(area) = self.state.hits.iter().find(|h| h.1 == Action::Slide(bar)).map(|h| h.0.grow(-ui::setup::REACH)) {
                 let at = (part(area, true), part(area, false));
                 self.color(bar, at);
@@ -1960,7 +1965,7 @@ impl App {
     pub fn release(&mut self) {
         if self.grip.take().is_some() || std::mem::take(&mut self.selecting) || self.let_go() { return; }
         if let Some(grab) = self.grab.take() { if let Grab::Click(ms) = grab { self.click_wave(ms); } return; }
-        if let Some(bar) = self.drag.take() { match bar { Bar::Progress => { let ms = self.state.now.position.ms; self.seek(ms); } Bar::Fade => self.keep_settings(), Bar::Hue | Bar::Shade => self.painted(), _ => {} } return; }
+        if let Some(bar) = self.drag.take() { match bar { Bar::Progress => { let ms = self.state.now.position.ms; self.seek(ms); } Bar::Fade => self.keep_settings(), Bar::Flow => if self.state.setup.follow_flow != self.flow { self.restart_sound(Some(crate::account::Follow { flow: self.state.setup.follow_flow, gapless: self.state.setup.gapless })); }, Bar::Hue | Bar::Shade => self.painted(), _ => {} } return; }
         if let Some(action) = self.pressed.take() && action != Action::Columns && self.under().as_ref() == Some(&action) {
             if let Action::Row(n) = action { self.choose_row(n, false, false) } else { self.act(action) }
         }
@@ -2237,16 +2242,14 @@ impl App {
             Action::Language => { self.settings.english ^= true; crate::words::choose(self.settings.english); self.hush(); self.keep_settings(); }
             Action::SetQuality(quality) => if quality != self.settings.quality {
                 self.settings.quality = quality;
-                self.before_restart();
-                if let Some(sound) = &self.sound { sound.quality(quality); }
-                self.say(tr!("Перезапускаю звук с новым качеством", "Restarting the sound with the new quality"));
+                self.restart_sound(None);
             },
-            Action::Normalize => {
-                self.settings.normalize ^= true;
-                self.before_restart();
-                if let Some(sound) = &self.sound { sound.level(self.settings.normalize); }
-                self.say(tr!("Перезапускаю звук", "Restarting the sound"));
-            }
+            Action::Normalize => { self.settings.normalize ^= true; self.restart_sound(None); }
+            Action::Level(level) => if level != self.settings.level { self.settings.level = level; self.restart_sound(None); },
+            Action::Output(id) => if id != self.settings.device { self.settings.device = id; self.restart_sound(None); },
+            Action::Exclusive => { self.settings.exclusive ^= true; self.restart_sound(None); }
+            Action::CacheSize(gb) => if gb != self.settings.cache_gb { self.settings.cache_gb = gb; self.restart_sound(None); },
+            Action::Gapless => self.restart_sound(Some(crate::account::Follow { flow: self.flow, gapless: !self.state.setup.gapless })),
             Action::StartWith(start) => self.start_with(start),
             Action::PickStart => (self.state.picking, self.state.pick_at) = (true, None),
             Action::DropStart => self.state.picking = false,

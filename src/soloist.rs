@@ -1,5 +1,6 @@
 //! The sound: Spotify's own player Soloist, which runs hidden beside the client and is steered over a
 //! channel on this computer (a WebSocket at 127.0.0.1).
+use crate::account::Follow;
 use crate::model::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -202,22 +203,20 @@ fn renew(folder: &Path) {
     match renewal(days) { Renewal::NotYet => {} Renewal::ForNextStart => { std::thread::spawn(look); } Renewal::Now => look() }
 }
 
-enum Order { Send(Command), Lost(usize), Quality(u8), Level(bool), Key(String), Quit(Sender<()>) }
+enum Order { Send(Command), Lost(usize), Set(Options, Option<Follow>), Key(String), Quit(Sender<()>) }
 
 pub struct Sound(Sender<Order>);
 
 impl Sound {
-    pub fn start(folder: PathBuf, quality: u8, level: bool, tell: impl Fn(Heard) + Send + Clone + 'static) -> Sound {
+    pub fn start(folder: PathBuf, options: Options, tell: impl Fn(Heard) + Send + Clone + 'static) -> Sound {
         let (orders, inbox) = channel();
         let own = orders.clone();
-        std::thread::spawn(move || run(&folder, quality, level, inbox, own, tell));
+        std::thread::spawn(move || run(&folder, options, inbox, own, tell));
         Sound(orders)
     }
     pub fn send(&self, command: Command) { let _ = self.0.send(Order::Send(command)); }
-    /// Restarts Soloist with another quality.
-    pub fn quality(&self, quality: u8) { let _ = self.0.send(Order::Quality(quality)); }
-    /// Restarts Soloist with all songs equally loud, or each as loud as it was made.
-    pub fn level(&self, level: bool) { let _ = self.0.send(Order::Level(level)); }
+    /// Restarts Soloist with other settings; `follow` is written for the account on the way.
+    pub fn set(&self, options: Options, follow: Option<Follow>) { let _ = self.0.send(Order::Set(options, follow)); }
     /// Gives Soloist its key; an empty one takes the key away.
     pub fn key(&self, key: String) { let _ = self.0.send(Order::Key(key)); }
     /// Pauses, waits until the songs are safe in the cache, and ends Soloist.
@@ -252,17 +251,16 @@ fn keep_key(folder: &Path, key: &str) -> std::result::Result<(), String> {
     if done().is_ok_and(|good| good) && has_key(folder) { Ok(()) } else { Err(tr!("Ключ не записался, попробуй ещё раз", "The key wasn't saved, try again").into()) }
 }
 
-fn run(folder: &Path, mut quality: u8, mut level: bool, inbox: Receiver<Order>, own: Sender<Order>, tell: impl Fn(Heard) + Send + Clone + 'static) {
+fn run(folder: &Path, mut options: Options, inbox: Receiver<Order>, own: Sender<Order>, tell: impl Fn(Heard) + Send + Clone + 'static) {
     let _ = std::fs::create_dir_all(folder);
     renew(folder);
-    let (mut round, mut failures) = (0, 0);
+    let (mut round, mut failures, mut follow) = (0, 0, None);
     loop {
         while !has_key(folder) {
             match inbox.recv() {
                 Ok(Order::Key(key)) if !key.is_empty() => tell(Heard::Key(keep_key(folder, &key))),
                 Ok(Order::Quit(done)) => { let _ = done.send(()); return; }
-                Ok(Order::Quality(new)) => quality = new,
-                Ok(Order::Level(new)) => level = new,
+                Ok(Order::Set(new, then)) => (options, follow) = (new, then),
                 Ok(_) => {}
                 Err(_) => return,
             }
@@ -270,7 +268,7 @@ fn run(folder: &Path, mut quality: u8, mut level: bool, inbox: Receiver<Order>, 
         round += 1;
         let begin = Instant::now();
         let mut again = false;
-        if let Some((mut child, _job, mut socket)) = launch(folder, quality, level) {
+        if let Some((mut child, _job, mut socket)) = launch(folder, &options, follow.take()) {
             if let Ok(copy) = socket.get_ref().try_clone() {
                 let (tell, own, round) = (tell.clone(), own.clone(), round);
                 std::thread::spawn(move || {
@@ -285,8 +283,7 @@ fn run(folder: &Path, mut quality: u8, mut level: bool, inbox: Receiver<Order>, 
                     Ok(Order::Send(command)) => for m in command.messages() { let _ = socket.send(Message::text(m)); },
                     Ok(Order::Lost(which)) if which == round => break,
                     Ok(Order::Lost(_)) => {}
-                    Ok(Order::Quality(new)) => { quality = new; again = true; finish(folder, &mut socket); break; }
-                    Ok(Order::Level(new)) => { level = new; again = true; finish(folder, &mut socket); break; }
+                    Ok(Order::Set(new, then)) => { (options, follow) = (new, then); again = true; finish(folder, &mut socket); break; }
                     Ok(Order::Key(_)) => { let _ = (child.kill(), child.wait(), std::fs::remove_file(key_file(folder))); again = true; break; }
                     Ok(Order::Quit(done)) => { finish(folder, &mut socket); let _ = (child.kill(), child.wait(), done.send(())); return; }
                     Err(_) => { let _ = child.kill(); return; }
@@ -303,8 +300,7 @@ fn run(folder: &Path, mut quality: u8, mut level: bool, inbox: Receiver<Order>, 
         while let Ok(order) = inbox.recv_timeout(end.saturating_duration_since(Instant::now())) {
             match order {
                 Order::Quit(done) => { let _ = done.send(()); return; }
-                Order::Quality(new) => quality = new,
-                Order::Level(new) => level = new,
+                Order::Set(new, then) => (options, follow) = (new, then),
                 Order::Send(_) if delay.is_none() => { failures = 0; break; } // the user presses a button: one more try
                 _ => {}
             }
@@ -360,15 +356,22 @@ pub fn process() -> u32 { PROCESS.load(std::sync::atomic::Ordering::Relaxed) }
 
 pub fn set_process(number: u32) { PROCESS.store(number, std::sync::atomic::Ordering::Relaxed) }
 
+const LEVELS: [&str; 3] = ["quiet", "normal", "loud"];
+
+/// How Soloist is started. `level`: how loud all songs are made, or nothing to leave each as it is. `device`: its id in Windows, empty for the default one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Options { pub quality: u8, pub level: Option<u8>, pub device: String, pub exclusive: bool, pub cache_gb: u16 }
+
 /// The switch for equally loud songs. A build of Soloist that does not know it would not start with it: its list of changes tells.
-fn leveling(folder: &Path, level: bool) -> Option<[&'static str; 2]> {
+fn leveling(folder: &Path, level: Option<u8>) -> Option<[&'static str; 2]> {
     let knows = std::fs::read_to_string(folder.join("app/CHANGELOG.md")).is_ok_and(|t| t.contains("--volume-normalization"));
-    knows.then_some(["--volume-normalization", if level { "normal" } else { "off" }])
+    knows.then_some(["--volume-normalization", level.map_or("off", |n| LEVELS[n.min(2) as usize])])
 }
 
-fn launch(folder: &Path, quality: u8, level: bool) -> Option<(Child, Job, WebSocket<std::net::TcpStream>)> {
+fn launch(folder: &Path, options: &Options, follow: Option<Follow>) -> Option<(Child, Job, WebSocket<std::net::TcpStream>)> {
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
-    let data = folder.join("data");
+    let (data, quality) = (folder.join("data"), options.quality);
+    if let Some(follow) = follow { crate::account::write(folder, follow, sky::now_ms() as u64); }
     let mut prefs = vec![data.join("settings/prefs")];
     prefs.extend(std::fs::read_dir(data.join("settings/Users")).into_iter().flatten().flatten().map(|u| u.path().join("prefs")));
     for file in prefs { if let Ok(old) = std::fs::read_to_string(&file) { let _ = std::fs::write(&file, with_quality(&old, quality)); } }
@@ -377,7 +380,9 @@ fn launch(folder: &Path, quality: u8, level: bool) -> Option<(Child, Job, WebSoc
         if let Some(new) = std::fs::read(&file).ok().and_then(|old| with_device_quality(&old, quality, sky::now_ms() as u64)) { let _ = std::fs::write(&file, new); }
     }
     for file in ["ws.port", "ws.addr", "soloist.pid"] { let _ = std::fs::remove_file(data.join(file)); }
-    let mut child = Program::new(program(folder)).arg("-n").arg(crate::system::name()).args(["-z", "10240", "-w", "127.0.0.1:0", "-D"]).arg(&data).arg("-C").arg(cache(folder)).args(leveling(folder, level).into_iter().flatten())
+    let mut child = Program::new(program(folder)).arg("-n").arg(crate::system::name()).args(["-z", &(options.cache_gb as u32 * 1024).to_string(), "-w", "127.0.0.1:0", "-D"]).arg(&data).arg("-C").arg(cache(folder)).args(leveling(folder, options.level).into_iter().flatten())
+        .args((!options.device.is_empty() && crate::listen::outputs().iter().any(|o| o.0 == options.device)).then(|| ["-d", &options.device]).into_iter().flatten()) // a device that is gone would keep it from starting
+        .args(options.exclusive.then_some("-e"))
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x0800_0000 /* no window */).spawn().ok()?;
     let job = unsafe {
         let job = Job(CreateJobObjectW(None, None).ok()?);
@@ -407,9 +412,9 @@ mod tests {
     fn only_a_build_that_knows_the_switch_gets_it() {
         let folder = std::env::temp_dir().join(format!("rustify-level-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("app")).unwrap();
-        assert_eq!(leveling(&folder, true), None);
+        assert_eq!(leveling(&folder, Some(1)), None);
         std::fs::write(folder.join("app/CHANGELOG.md"), "Use `--volume-normalization off`").unwrap();
-        assert_eq!((leveling(&folder, true), leveling(&folder, false)), (Some(["--volume-normalization", "normal"]), Some(["--volume-normalization", "off"])));
+        assert_eq!((leveling(&folder, Some(2)), leveling(&folder, None)), (Some(["--volume-normalization", "loud"]), Some(["--volume-normalization", "off"])));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

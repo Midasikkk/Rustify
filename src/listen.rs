@@ -131,6 +131,25 @@ pub fn loud() -> Option<f32> {
     }
 }
 
+/// The devices the sound can go to: id and name.
+pub fn outputs() -> Vec<(String, String)> {
+    const NAME: windows::Win32::Foundation::PROPERTYKEY = windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+    let all = || -> Result<Vec<(String, String)>> {
+        unsafe {
+            let list: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let there = list.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            (0..there.GetCount()?).map(|n| {
+                let device = there.Item(n)?;
+                let id = device.GetId()?;
+                let text = id.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(id.0 as *const _));
+                Ok((text, device.OpenPropertyStore(STGM_READ)?.GetValue(&NAME)?.to_string()))
+            }).collect()
+        }
+    };
+    all().unwrap_or_default()
+}
+
 fn hear(shared: &Mutex<Now>, post: &Post) -> Result<()> {
     let first = shared.lock().unwrap().clone();
     let mut song = Song { uri: first.uri, notes: vec![None; (first.length / STEP) as usize + 1], last: 0 };

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[macro_use]
 mod words;
+mod account;
 mod app;
 mod assets;
 mod backdrop;

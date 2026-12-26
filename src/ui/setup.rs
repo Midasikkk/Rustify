@@ -84,6 +84,20 @@ fn sound(page: &mut Page) {
     for (n, words) in [(4, tr!("Очень высокое, 320 кбит/с", "Very high, 320 kbps")), (3, tr!("Высокое, 160 кбит/с", "High, 160 kbps")), (2, tr!("Обычное, 96 кбит/с", "Normal, 96 kbps"))] { page.choice(words, setup.quality == n, Action::SetQuality(n)); }
     page.y += 24.0;
     page.switch(tr!("Выравнивать громкость треков", "Play all songs equally loud"), setup.normalize, Action::Normalize);
+    if setup.normalize {
+        for (n, words) in [(0, tr!("Уровень: тише", "Level: quiet")), (1, tr!("Уровень: обычный", "Level: normal")), (2, tr!("Уровень: громче", "Level: loud"))] { page.choice(words, setup.level == n, Action::Level(n)); }
+    }
+    page.y += 24.0;
+    page.head(tr!("Переход между треками", "Crossfade"));
+    page.note(tr!("Сколько секунд конец одного трека звучит вместе с началом следующего. Это настройка аккаунта, в самом Spotify она тоже поменяется", "For how many seconds the end of a song plays together with the start of the next one. It is a setting of the account: Spotify gets it too"));
+    let area = rect(page.left, page.y + 12.0, page.wide - 84.0, 4.0);
+    let part = setup.follow_flow as f32 / 12_000.0;
+    ui.slider(area, part, Bar::Flow);
+    ui.d.circle((area.x + area.w * part, area.center().1), 6.0, WHITE);
+    let words = if setup.follow_flow == 0 { tr!("выключен", "off").to_string() } else { trf!("{} с", "{} s", setup.follow_flow / 1000) };
+    ui.d.text_at(&words, BODY.even(), rect(page.left, page.y, page.wide, 28.0), ui.text(), Align::Right);
+    page.y += 32.0;
+    page.switch(tr!("Без пауз между треками", "Gapless playback"), setup.gapless, Action::Gapless);
     page.y += 24.0;
     page.head(tr!("Плавная пауза", "Smooth pause"));
     page.note(tr!("За сколько звук затихает на паузе и возвращается обратно", "How long the sound takes to fade out on pause and come back"));
@@ -94,6 +108,17 @@ fn sound(page: &mut Page) {
     let words = if setup.fade == 0 { tr!("выключена", "off").to_string() } else { trf!("{},{} с", "{}.{} s", setup.fade / 1000, setup.fade / 100 % 10) };
     ui.d.text_at(&words, BODY.even(), rect(page.left, page.y, page.wide, 28.0), ui.text(), Align::Right);
     page.y += 32.0;
+    page.y += 24.0;
+    page.head(tr!("Куда играть", "Output"));
+    let there = setup.devices.iter().any(|d| d.0 == setup.device);
+    page.choice(tr!("Как в Windows", "The default of Windows"), !there, Action::Output(String::new()));
+    for (id, name) in &setup.devices { page.choice(name, setup.device == *id, Action::Output(id.clone())); }
+    page.switch(tr!("Монопольный режим", "Exclusive mode"), setup.exclusive, Action::Exclusive);
+    page.note(tr!("Звук идёт мимо микшера Windows. Другие программы на этом устройстве молчат, пока играет музыка, а обложка и звёзды не двигаются в такт", "The sound passes by the Windows mixer. Other programs are silent on that device while music plays, and the cover and the stars do not move with it"));
+    page.y += 24.0;
+    page.head(tr!("Кэш треков", "Song cache"));
+    page.note(tr!("Сколько места могут занять уже сыгранные треки, чтобы не качаться снова", "How much room the played songs may take so as not to be fetched again"));
+    for gb in [1, 5, 10, 20, 50, 0] { page.choice(&if gb == 0 { tr!("Без ограничения", "No limit").to_string() } else { trf!("{} ГБ", "{} GB", gb) }, setup.cache_gb == gb, Action::CacheSize(gb)); }
 }
 
 fn keys(page: &mut Page) {

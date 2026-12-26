@@ -95,6 +95,14 @@ impl App {
     }
 
     /// What the page with the settings has to know.
+    /// Soloist is started anew with the settings as they are now; `follow` changes those of the account.
+    pub(super) fn restart_sound(&mut self, follow: Option<crate::account::Follow>) {
+        self.before_restart();
+        if let Some(follow) = follow { (self.flow, self.state.setup.follow_flow, self.state.setup.gapless) = (follow.flow, follow.flow, follow.gapless); }
+        if let Some(sound) = &self.sound { sound.set(self.settings.sound(), follow); }
+        self.say(tr!("Перезапускаю звук", "Restarting the sound"));
+    }
+
     /// A setting that needs Soloist anew: what plays goes on from the same place afterwards.
     pub(super) fn before_restart(&mut self) {
         self.fill_setup();
@@ -111,6 +119,9 @@ impl App {
             .filter_map(|f| Some((f.file_name().to_str()?.strip_suffix(".ini")?.to_string(), Theme::parse(&std::fs::read_to_string(f.path()).ok()?).ok()?))).collect();
         themes.sort_by(|a, b| a.0.cmp(&b.0));
         let setup = &mut self.state.setup;
+        (setup.level, setup.device, setup.exclusive, setup.cache_gb) = (self.settings.level, self.settings.device.clone(), self.settings.exclusive, self.settings.cache_gb);
+        let follow = crate::account::read(&self.folder.join("soloist"));
+        (setup.follow_flow, setup.gapless, setup.devices) = (follow.flow, follow.gapless, crate::listen::outputs());
         (setup.quality, setup.normalize, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.normalize, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
         self.dirty = true;
     }
