@@ -26,7 +26,7 @@ pub fn draw(ui: &Ui) {
     if let Some(artist) = track.artists.first() { ui.hit(rect(left, 312.29, d.width(&artists, SMALL).min(280.0), 18.0), Action::Open(artist.uri.clone())); }
     ui.hit(rect(left, 294.42, name, 18.0), Action::Open(track.album.uri.clone()));
     let (icon, color, action) = if ui.s.now.saved { ("saved16", ui.accent(), Action::Save) } else if ui.s.is_mine(&track.uri) { ("saved16", ui.accent(), Action::TrackMenu) } else { ("save16", ui.dim(), Action::Save) };
-    ui.button(icon, (left + name + 30.3, 311.89), 16.0, 28.0, color, action);
+    if !track.episode() { ui.button(icon, (left + name + 30.3, 311.89), 16.0, 28.0, color, action); }
 
     times(ui, progress(ui.s));
     buttons(ui, 690.56 + shift, 370.33);
@@ -77,8 +77,17 @@ pub fn away(ui: &Ui, x: f32, line: f32, center: bool) {
 pub fn buttons(ui: &Ui, middle: f32, line: f32) {
     let d = ui.d;
     let shuffled = ui.s.now.shuffle;
+    let talk = ui.s.now.track.as_ref().is_some_and(Track::episode); // there it is of more use to jump a little
+    let jump = |x: f32, words: &str, seconds: i32| {
+        let area = Rect::around((x, line), 36.0, 32.0);
+        d.text_at(words, SMALL.even(), area, ui.lit(&Action::Jump(seconds)), Align::Center);
+        ui.hit(area, Action::Jump(seconds));
+    };
+    if talk { jump(middle - 88.57, "−15", -15); jump(middle + 87.66, "+30", 30); }
+    else {
     ui.button("shuffle16", (middle - 88.57, line), 16.0, 32.0, if shuffled { ui.accent() } else { ui.dim() }, Action::Shuffle);
     if shuffled { d.circle((middle - 88.57, line + 14.0), 2.0, ui.accent()); }
+    }
     ui.button("previous16", (middle - 47.7, line), 16.0, 32.0, ui.dim(), Action::Previous);
     let radius = 16.0 + 0.8 * ui.on(&Action::PlayPause);
     d.circle((middle, line), radius, WHITE);
@@ -86,6 +95,7 @@ pub fn buttons(ui: &Ui, middle: f32, line: f32) {
     d.icon(if ui.s.now.playing { "pause16" } else { "play16" }, (middle, line), 16.0, Color(ui.t.sky_bottom, 1.0));
     ui.hit(Rect::around((middle, line), 32.0, 32.0), Action::PlayPause);
     ui.button("next16", (middle + 47.8, line), 16.0, 32.0, ui.dim(), Action::Next);
-    if ui.s.now.repeat == Repeat::Off { ui.button("cross16", (middle + 87.66, line), 16.0, 32.0, ui.dim(), Action::Remove); }
+    if talk {}
+    else if ui.s.now.repeat == Repeat::Off { ui.button("cross16", (middle + 87.66, line), 16.0, 32.0, ui.dim(), Action::Remove); }
     else { ui.button(if ui.s.now.repeat == Repeat::Track { "repeat116" } else { "repeat16" }, (middle + 87.66, line), 16.0, 32.0, ui.accent(), Action::Repeat); d.circle((middle + 87.66, line + 14.0), 2.0, ui.accent()); }
 }

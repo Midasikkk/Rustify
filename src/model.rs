@@ -11,8 +11,14 @@ pub struct Track {
     pub cover: String, pub cover_large: String, // addresses of the small and the large picture
     pub ms: u32, pub explicit: bool, pub local: bool, pub playable: bool,
     pub added_by: String, pub added_at: String, #[serde(default)] pub released: String,
+    /** of an episode: up to where it was heard, as Spotify knows it */ #[serde(default)] pub heard: u32,
 }
-impl Track { pub fn artist_names(&self) -> String { self.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }
+/// The place of an episode that was heard to its end.
+pub const OVER: u32 = u32::MAX;
+impl Track {
+    /// A part of a podcast.
+    pub fn episode(&self) -> bool { self.uri.starts_with("spotify:episode:") }
+    pub fn artist_names(&self) -> String { self.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }
     /// Whether only its name is known, and the cover is the one of the list: so the public page of a mix tells it.
     pub fn bare(&self) -> bool { !self.local && self.album.uri.is_empty() }
 }
@@ -42,7 +48,7 @@ impl List {
     pub fn title(&self) -> &str { match self.uri.as_str() { LIKED => tr!("Любимые треки", "Liked Songs"), crate::own::OWN => tr!("Локальные треки", "Local tracks"), _ => &self.name } }
     pub fn kind_words(&self) -> &str {
         if !crate::words::english() { return &self.kind; }
-        match self.kind.as_str() { "Плейлист" => "Playlist", "Открытый плейлист" => "Public playlist", "Закрытый плейлист" => "Private playlist", "Альбом" => "Album", "Сингл" => "Single", "Сборник" => "Compilation", "Файлы с твоего диска" => "Files from your disk", kind => kind }
+        match self.kind.as_str() { "Плейлист" => "Playlist", "Открытый плейлист" => "Public playlist", "Закрытый плейлист" => "Private playlist", "Альбом" => "Album", "Сингл" => "Single", "Сборник" => "Compilation", "Подкаст" => "Podcast", "Файлы с твоего диска" => "Files from your disk", kind => kind }
     }
 }
 
@@ -84,7 +90,8 @@ pub struct Card { pub uri: String, pub name: String, pub below: String, pub cove
 /// `closed`: the sign-in is an older one and does not allow to see the artists and songs that are played most.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shelves { pub heard: Vec<Card>, pub artists: Vec<Card>, pub albums: Vec<Card>, pub top: Vec<Track>, pub closed: bool,
-    #[serde(default)] pub mixes: Vec<Card>, #[serde(default)] pub fresh: Vec<Card>, #[serde(default)] pub day: String, #[serde(default)] pub seen: u64, #[serde(default)] pub renewed: String }
+    /** new albums of the artists the user hears or follows, and the day on which they were looked for */ #[serde(default)] pub released: Vec<Card>, #[serde(default)] pub asked: String,
+    #[serde(default)] pub shows: Vec<Card>, #[serde(default)] pub mixes: Vec<Card>, #[serde(default)] pub fresh: Vec<Card>, #[serde(default)] pub day: String, #[serde(default)] pub seen: u64, #[serde(default)] pub renewed: String }
 impl Shelves {
     /// Keeps a mix that Spotify has made for the user, so that it is found again when it was not played for long.
     pub fn keep_mix(&mut self, card: &Card) {
@@ -130,7 +137,7 @@ impl Circle {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Found { pub words: String, pub tracks: Vec<Track>, pub albums: Vec<Card>, pub playlists: Vec<Card>, pub artists: Vec<Card> }
+pub struct Found { pub words: String, pub tracks: Vec<Track>, pub albums: Vec<Card>, pub playlists: Vec<Card>, pub artists: Vec<Card>, pub shows: Vec<Card> }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device { pub id: String, pub name: String, pub kind: String, pub active: bool, pub volume: Option<u8> } // no volume: it cannot be changed from here
@@ -423,7 +430,8 @@ pub enum Action {
     EditSong(String), PickCover, PasteCover, SaveSong, Shift(i32),
     Profile, Span(usize), FriendsOn, FriendsOff, FriendsShown, CopyCode, LinkPhone, AddFriend, AddOwner, PlayFriend(String), Mate(String), FriendMenu(String), DropFriend(String),
     /** an album, a playlist or an artist in the library */ Keep(String), NewPlaylist(Vec<String>), DropList(String), DropListNow(String),
-    SleepMenu, /** minutes; 0: not any more */ Sleep(u32), SleepSong,
+    /** seconds */ Jump(i32), /** older episodes */ Older(String),
+    UnderMenu, /** the meaning, else the reading */ Under(bool), SleepMenu, /** minutes; 0: not any more */ Sleep(u32), SleepSong,
     Focus(Field), SaveDetails, CloseMenu, CloseDialog, /** beside an open dialog, which closes it */ Behind, Nothing,
 }
 
@@ -479,6 +487,8 @@ pub struct State {
     pub parts: Parts, pub cuts: Vec<crate::cuts::Cut>, pub cutter: Option<crate::cuts::Cutter>, pub wave: crate::listen::Wave, pub rough: Vec<u8>, // of the song that plays
     pub editing: Option<(String, String)>, // the file whose name and cover are being changed: its address and the cover
     pub sleep: Sleep,
+    pub under: Vec<String>, pub under_on: bool, // what stands under the lines of the lyrics
+    pub places: HashMap<String, u32>, // up to where the episodes were heard here
     pub shift: i32, // milliseconds by which the lyrics of this song come later than written
     pub mouse: (f32, f32), pub hits: Vec<(crate::draw::Rect, Action)>, pub hover: Vec<(Action, f32)>, pub now_ms: u64, // hover: what is lit by the mouse, and how much
 }
@@ -493,6 +503,8 @@ impl State {
     /// The steps of the first start have the whole window for themselves.
     pub fn starting(&self) -> bool { self.first && (self.no_key || !self.signed_in || self.unpaired) && !self.mini && !self.cinema }
     /// Whether an album, a playlist or an artist is in the user's library.
+    /// Where an episode goes on.
+    pub fn place_of(&self, track: &Track) -> u32 { self.places.get(&track.uri).copied().unwrap_or(track.heard) }
     pub fn is_kept(&self, uri: &str) -> bool { if uri.contains(":playlist:") { self.cards.iter().any(|c| c.uri == uri) } else { self.kept.get(uri).copied().unwrap_or(false) } }
     /// Whether the user has made this playlist; one that is only shared with them they cannot delete.
     pub fn is_theirs(&self, uri: &str) -> bool { !self.me.uri.is_empty() && self.cards.iter().any(|c| c.uri == uri && c.mine == self.me.uri) }
@@ -594,6 +606,7 @@ pub fn many(n: u32, [one, few, many]: [&str; 3], [single, plural]: [&str; 2]) ->
     let word = match (n % 10, n % 100) { (1, x) if x != 11 => one, (2..=4, x) if !(12..=14).contains(&x) => few, _ => many };
     format!("{n} {word}")
 }
+pub fn episodes(n: u32) -> String { many(n, ["выпуск", "выпуска", "выпусков"], ["episode", "episodes"]) }
 pub fn tracks(n: u32) -> String { many(n, ["трек", "трека", "треков"], ["track", "tracks"]) }
 
 /// A made-up playlist, to look at the window without an account. Its covers are cut from assets/demo.png.
@@ -645,7 +658,7 @@ pub fn song() -> State {
     let heard = [(0, "Открытия недели"), (2, "Микс дня 1"), (3, "Paper Planets, радио"), (4, "Ночная дорога"), (5, "Для пробежки"), (6, "Тихий час")].iter().map(|(n, name)| card(*n, name, false)).chain([Card { uri: LIKED.into(), ..Default::default() }]).collect();
     let artists = ["Северный ветер", "Low Tide", "Тихий час", "Mira", "Second Moon"].iter().enumerate().map(|(n, name)| card(n + 2, name, true)).collect();
     let albums = ["Маяк", "Paper Planets", "Снег", "Slow Motion", "Дом у воды", "Neon"].iter().enumerate().map(|(n, name)| card(n + 2, name, false)).collect();
-    state.shelves = Shelves { heard, artists, albums, top: state.lists["demo"].tracks[2..7].to_vec(), closed: std::env::args().any(|a| a == "--closed"),
+    state.shelves = Shelves { shows: vec![], released: vec![], asked: String::new(), heard, artists, albums, top: state.lists["demo"].tracks[2..7].to_vec(), closed: std::env::args().any(|a| a == "--closed"),
         mixes: ["Daily Mix 1", "Daily Mix 2", "Discover Weekly", "Радар новинок"].iter().enumerate().map(|(n, name)| Card { uri: format!("spotify:playlist:37i9dQZF1E3demo{n}"), ..card(n + 3, name, false) }).collect(),
         fresh: ["Second Moon", "Снег", "Neon", "Маяк"].iter().enumerate().map(|(n, name)| card(n + 4, name, true)).collect(), day: String::new(), seen: 0, renewed: String::new() };
     state.recent = state.lists["demo"].tracks[7..9].to_vec();

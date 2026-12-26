@@ -52,7 +52,7 @@ pub fn from_link(words: &str) -> Option<String> {
     let path = words.strip_prefix("spotify:").map(|w| w.replace(':', "/")).or_else(|| words.split_once("open.spotify.com/").map(|w| w.1.to_string()))?;
     let mut parts = path.split(['?', '#']).next()?.split('/').skip_while(|p| p.starts_with("intl-"));
     let (kind, id) = (parts.next()?, parts.next()?);
-    (["playlist", "album", "artist"].contains(&kind) && id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| format!("spotify:{kind}:{id}"))
+    (["playlist", "album", "artist", "show"].contains(&kind) && id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| format!("spotify:{kind}:{id}"))
 }
 
 /// What the page of the widget tells: the list with its songs, still without albums and covers.
@@ -69,16 +69,36 @@ pub fn widget(page: &str, uri: &str) -> Option<List> {
     Some(List { uri: uri.into(), name: text(&about["name"]), kind: "Плейлист".into(), cover, people: vec![Named { name: text(&about["subtitle"]), uri: String::new() }], total: tracks.len() as u32, tracks, ..Default::default() })
 }
 
+/// A new album, still without its address at Spotify.
+pub const RELEASE: &str = "rustify:release:";
+const NEWS: u64 = 60; // days: so long an album is new
+
+fn ask(agent: &Agent, address: String) -> Option<Vec<Value>> {
+    let text = agent.get(address).call().ok()?.body_mut().read_to_string().ok()?;
+    Some(serde_json::from_str::<Value>(&text).ok()?["data"].as_array().cloned().unwrap_or_default())
+}
+fn known(agent: &Agent, base: &str, name: &str) -> Option<Option<Value>> {
+    let found = ask(agent, format!("{base}/search/artist?limit=5&q={}", crate::web_api::encode(name)))?;
+    // several can have the same name: the one that most people listen to
+    Some(found.into_iter().filter(|a| a["name"].as_str().is_some_and(|n| same(n, name))).max_by_key(|a| a["nb_fan"].as_u64()).map(|a| a["id"].clone()))
+}
+
+/// What an artist has brought out lately, with the day of each. The catalogue of Deezer is open and does not count against Spotify's limit. `None`: no connection.
+pub fn released(agent: &Agent, base: &str, name: &str) -> Option<Vec<(String, Card)>> {
+    let Some(id) = known(agent, base, name)? else { return Some(vec![]) };
+    let first = crate::own::date((sky::now_ms() as u64 / 1000).saturating_sub(NEWS * 86_400));
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let all = ask(agent, format!("{base}/artist/{id}/albums?limit=25"))?;
+    Some(all.iter().map(|a| (text(&a["release_date"]), a)).filter(|(day, _)| *day >= first).map(|(day, a)| {
+        let short = day.get(5..10).map_or(String::new(), |d| format!("{}.{}", &d[3..], &d[..2]));
+        (day, Card { uri: format!("{RELEASE}{name}\n{}", text(&a["title"])), name: text(&a["title"]), below: name.into(), cover: text(&a["cover_medium"]), year: short, ..Default::default() })
+    }).collect())
+}
+
 /// The names of artists that sound like this one. `None`: no connection.
 pub fn similar(agent: &Agent, base: &str, name: &str) -> Option<Vec<String>> {
-    let get = |path: String| -> Option<Vec<Value>> {
-        let text = agent.get(format!("{base}{path}")).call().ok()?.body_mut().read_to_string().ok()?;
-        Some(serde_json::from_str::<Value>(&text).ok()?["data"].as_array().cloned().unwrap_or_default())
-    };
-    let found = get(format!("/search/artist?limit=5&q={}", crate::web_api::encode(name)))?;
-    // several can have the same name: the one that most people listen to
-    let Some(artist) = found.iter().filter(|a| a["name"].as_str().is_some_and(|n| same(n, name))).max_by_key(|a| a["nb_fan"].as_u64()) else { return Some(vec![]) };
-    Some(get(format!("/artist/{}/related?limit=10", artist["id"]))?.iter().filter_map(|a| a["name"].as_str().map(str::to_string)).collect())
+    let Some(id) = known(agent, base, name)? else { return Some(vec![]) };
+    Some(ask(agent, format!("{base}/artist/{id}/related?limit=10"))?.iter().filter_map(|a| a["name"].as_str().map(str::to_string)).collect())
 }
 
 pub fn same(a: &str, b: &str) -> bool { a.to_lowercase() == b.to_lowercase() }

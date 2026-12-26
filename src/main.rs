@@ -33,6 +33,7 @@ mod system;
 mod theme;
 mod thumbs;
 mod tray;
+mod under;
 mod update;
 mod ui;
 mod verses;

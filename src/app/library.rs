@@ -7,7 +7,7 @@ impl App {
         if self.state.kept.contains_key(uri) || !self.state.signed_in || !uri.starts_with("spotify:") { return; }
         let shelves = &self.state.shelves;
         let known = if uri.contains(":playlist:") { Some(self.state.cards.iter().any(|c| c.uri == uri)) }
-            else if shelves.albums.iter().chain(&self.state.followed).any(|c| c.uri == uri) { Some(true) }
+            else if shelves.albums.iter().chain(&shelves.shows).chain(&self.state.followed).any(|c| c.uri == uri) { Some(true) }
             else if uri.contains(":album:") && self.fetched.contains_key("shelves") && !shelves.albums.is_empty() && shelves.albums.len() < 50 { Some(false) }
             else { None };
         if let Some(on) = known { if !uri.contains(":playlist:") { self.state.kept.insert(uri.into(), on); } return; }
@@ -26,16 +26,16 @@ impl App {
     fn take_kept(&mut self, uri: &str, on: bool) {
         self.state.kept.insert(uri.into(), on);
         let card = if uri.contains(":artist:") { self.state.artists.get(uri).map(|a| a.0.clone()) } else { self.state.lists.get(uri).map(|l| Card { uri: uri.into(), name: l.name.clone(), below: l.people.first().map_or(String::new(), |p| p.name.clone()), cover: l.cover.clone(), year: if uri.contains(":album:") { l.description.chars().take(4).collect() } else { String::new() }, mine: if uri.contains(":playlist:") { l.people.first().map_or(String::new(), |p| p.uri.clone()) } else { String::new() }, ..Default::default() }) };
-        let cards = if uri.contains(":artist:") { &mut self.state.followed } else if uri.contains(":album:") { &mut self.state.shelves.albums } else { &mut self.state.cards };
+        let cards = if uri.contains(":artist:") { &mut self.state.followed } else if uri.contains(":album:") { &mut self.state.shelves.albums } else if uri.contains(":show:") { &mut self.state.shelves.shows } else { &mut self.state.cards };
         cards.retain(|c| c.uri != uri);
         if on && let Some(card) = card { cards.insert(0, card); }
-        if uri.contains(":artist:") { self.keep_profile(); } else if uri.contains(":album:") { self.store.keep("lists", "shelves", &self.state.shelves); } else { self.store.keep("lists", "cards", &self.state.cards); }
+        if uri.contains(":artist:") { self.keep_profile(); } else if uri.contains(":album:") || uri.contains(":show:") { self.store.keep("lists", "shelves", &self.state.shelves); } else { self.store.keep("lists", "cards", &self.state.cards); }
     }
 
     /// Spotify's answer.
     pub(super) fn kept_now(&mut self, uri: String, on: bool, done: std::result::Result<(), ApiError>) {
         match done {
-            Ok(()) => self.say(match (uri.contains(":artist:"), on) { (true, true) => tr!("Теперь в подписках", "Followed"), (true, false) => tr!("Больше не в подписках", "Unfollowed"), (false, true) => tr!("Сохранено в библиотеку", "Saved to your library"), (false, false) => tr!("Убрано из библиотеки", "Removed from your library") }),
+            Ok(()) => self.say(match (uri.contains(":artist:") || uri.contains(":show:"), on) { (true, true) => tr!("Теперь в подписках", "Followed"), (true, false) => tr!("Больше не в подписках", "Unfollowed"), (false, true) => tr!("Сохранено в библиотеку", "Saved to your library"), (false, false) => tr!("Убрано из библиотеки", "Removed from your library") }),
             Err(error) => {
                 self.take_kept(&uri, !on);
                 self.state.renew |= matches!(error, ApiError::Http(403, _));

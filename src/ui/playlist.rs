@@ -21,7 +21,7 @@ pub fn table(state: &State, list: &List) -> Table {
     let c = columns(state);
     let length = state.columns[Column::Length as usize];
     let right = c.right - if length { 120.0 } else { 52.0 };
-    let album = list.uri.contains(":album:"); // everything there is from the same one
+    let album = list.uri.contains(":album:") || list.uri.contains(":show:"); // everything there is from the same one
     let known = |what: &Column| state.columns[*what as usize] && match what {
         Column::Album => !album && list.tracks.iter().any(|t| !t.album.name.is_empty()),
         Column::By => list.tracks.iter().any(|t| !t.added_by.is_empty()),
@@ -170,7 +170,10 @@ pub fn row(ui: &Ui, track: &Track, n: usize, y: f32, seen: Rect, table: &Table) 
         }
         None => {}
     }
-    for (i, artist) in track.artists.iter().enumerate() {
+    // on the page of a podcast its name would be in every row
+    let dated = track.episode() && matches!(&ui.s.page, Page::List(uri) if *uri == track.album.uri);
+    if dated { x += d.text(&day(&track.released), BODY, rect(x, line - 10.0, (right - x).max(0.0), 20.0), quiet); }
+    for (i, artist) in track.artists.iter().enumerate().filter(|_| !dated) {
         if i > 0 && right - x < 32.0 { break; }
         if i > 0 { x += d.text(", ", BODY, rect(x, line - 10.0, 20.0, 20.0), ui.dim().fade(pale)) + 3.4; }
         let area = rect(x, line - 10.0, (right - x).max(0.0), 20.0);
@@ -181,6 +184,10 @@ pub fn row(ui: &Ui, track: &Track, n: usize, y: f32, seen: Rect, table: &Table) 
         if !artist.uri.is_empty() { ui.hit(rect(x, area.y, w, 20.0).cut(seen), action); }
         if d.width(&artist.name, BODY) > area.w { break; } // only a part of the name had room
         x += w;
+    }
+    if track.episode() {
+        let words = match ui.s.place_of(track) { 0 => String::new(), OVER => tr!("• прослушано", "• played").into(), at => trf!("• осталось {} мин.", "• {} min left", track.ms.saturating_sub(at).div_ceil(60_000)) };
+        if right - x > 60.0 { d.text(&words, BODY, rect(x + 6.0, line - 10.0, right - x - 6.0, 20.0), ui.accent().fade(pale)); }
     }
     for (what, x, wide) in &table.cells {
         let place = rect(*x, y, wide - 16.0, 55.4);
@@ -242,7 +249,8 @@ fn header(ui: &Ui, list: &List, y: f32) {
     if list.followers > 0 { d.text(&format!("• {}", many(list.followers, ["сохранение", "сохранения", "сохранений"], ["save", "saves"])), BODY, rect(at + 4.0, line - 9.2, wide, 20.0), PALE); }
     let minutes = list.tracks.iter().map(|t| t.ms as u64).sum::<u64>() / 60_000;
     let long = if minutes >= 60 { trf!("{} ч. {} мин.", "{} hr {} min", minutes / 60, minutes % 60) } else { trf!("{minutes} мин.", "{minutes} min") };
-    d.text(&format!("{}, {long}", tracks(list.total)), BODY, rect(x, 214.49 + y, wide, 20.0), PALE);
+    let show = list.uri.contains(":show:");
+    d.text(&if show { episodes(list.total) } else { format!("{}, {long}", tracks(list.total)) }, BODY, rect(x, 214.49 + y, wide, 20.0), PALE);
 
     let line = 290.7 + y;
     let here = ui.s.now.playing && ui.s.now.context == context_of(&list.uri, &ui.s.me.uri);
@@ -290,9 +298,11 @@ fn header(ui: &Ui, list: &List, y: f32) {
     let row = rect(c.left, 330.47 + y, c.right + 13.6 - c.left, 31.9);
     let kept = ui.s.is_kept(&list.uri);
     let keep = if kept { ("saved16", tr!("Сохранено", "Saved"), Action::Keep(list.uri.clone())) } else { ("save16", tr!("Сохранить", "Save"), Action::Keep(list.uri.clone())) };
-    d.faded(row, 0.0, 20.0, true, || for (icon, words, action) in [keep, ("plus16", tr!("Добавить", "Add"), Action::Add), ("mix16", tr!("Создать микс", "Create mix"), Action::Mix), ("pencil16", tr!("Название и сведения", "Name and details"), Action::Details)] {
-        let foreign = !ui.s.is_theirs(&list.uri) && [":album:", ":playlist:"].iter().any(|kind| list.uri.contains(kind)) && !crate::mixes::is_made(&list.uri);
-        if own || match &action { Action::Keep(_) => !foreign, Action::Mix => false, _ => !list.mine } { continue; }
+    let keep = if show { (keep.0, if kept { tr!("В подписках", "Following") } else { tr!("Подписаться", "Follow") }, keep.2) } else { keep };
+    let older = show && (list.tracks.len() as u32) < list.total;
+    d.faded(row, 0.0, 20.0, true, || for (icon, words, action) in [keep, ("plus16", tr!("Ещё выпуски", "More episodes"), Action::Older(list.uri.clone())), ("plus16", tr!("Добавить", "Add"), Action::Add), ("mix16", tr!("Создать микс", "Create mix"), Action::Mix), ("pencil16", tr!("Название и сведения", "Name and details"), Action::Details)] {
+        let foreign = !ui.s.is_theirs(&list.uri) && [":album:", ":playlist:", ":show:"].iter().any(|kind| list.uri.contains(kind)) && !crate::mixes::is_made(&list.uri);
+        if own || match &action { Action::Keep(_) => !foreign, Action::Older(_) => !older, Action::Mix => show, _ => !list.mine } { continue; }
         let wide = 36.0 + d.width(words, BODY_BOLD) + 16.0;
         let chip = rect(x, row.y, wide, row.h);
         d.fill(chip, 16.0, ui.text().fade(0.1));

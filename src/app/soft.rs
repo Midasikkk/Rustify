@@ -113,7 +113,7 @@ impl App {
             2 => self.skip(true),
             3 => self.volume((volume + 5).min(100)),
             4 => self.volume(volume.saturating_sub(5)),
-            _ => if let Some(track) = self.state.now.track.clone().filter(|t| !t.local) { self.act(Action::SaveTrack(vec![track.uri])); }, // it never takes a song out by accident
+            _ => if let Some(track) = self.state.now.track.clone().filter(|t| !t.local && !t.episode()) { self.act(Action::SaveTrack(vec![track.uri])); }, // it never takes a song out by accident
         }
     }
 }

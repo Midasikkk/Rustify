@@ -80,7 +80,7 @@ impl Own {
 }
 
 /// The day and the time as Spotify writes them.
-fn date(unix: u64) -> String {
+pub fn date(unix: u64) -> String {
     let (days, rest) = (unix / 86_400, unix % 86_400);
     // the civil calendar, counted from the first of March of the year 0
     let z = days as i64 + 719_468;

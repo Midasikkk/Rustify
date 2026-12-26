@@ -245,6 +245,30 @@ impl WebApi {
         if similar.is_empty() && !known.is_empty() { return Err(ApiError::Offline); }
         Ok(mixes::unheard(&similar, &known, 12))
     }
+    /// The new albums of these artists and of the ones the user follows, the newest first.
+    pub fn released(&self, top: &[Card]) -> Answer<Vec<Card>> {
+        let mut names: Vec<String> = top.iter().map(|c| c.name.clone()).collect();
+        for artist in self.followed().unwrap_or_default() { if names.len() < 150 && !names.contains(&artist.name) { names.push(artist.name); } }
+        let found: Vec<_> = mixes::together(&names, |name| {
+            let found = mixes::released(&self.agent, self.outside("https://api.deezer.com"), name);
+            if self.base.starts_with("https") { std::thread::sleep(Duration::from_millis(700)); } // Deezer answers fifty questions in five seconds
+            found
+        }).into_iter().flatten().collect();
+        if found.is_empty() && !names.is_empty() { return Err(ApiError::Offline); }
+        let mut all: Vec<_> = found.into_iter().flatten().collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut cards: Vec<Card> = Vec::new();
+        for (_, card) in all { if cards.len() < 12 && !cards.iter().any(|c| mixes::same(&c.name, &card.name)) { cards.push(card); } }
+        Ok(cards)
+    }
+    /// The address of such an album at Spotify.
+    pub fn find_release(&self, uri: &str) -> Answer<Option<String>> {
+        let (artist, title) = uri.trim_start_matches(mixes::RELEASE).split_once('\n').unwrap_or_default();
+        let answer = self.get(&format!("/search?q={}&type=album&limit=10", encode(&format!("{title} {artist}"))))?;
+        let all: Vec<&Value> = answer["albums"]["items"].as_array().into_iter().flatten().filter(|a| a["artists"].as_array().into_iter().flatten().any(|s| s["name"].as_str().is_some_and(|n| mixes::same(n, artist)))).collect();
+        let named = |a: &&&Value| a["name"].as_str().is_some_and(|n| mixes::same(n, title));
+        Ok(all.iter().find(named).or(all.first()).map(|a| words(&a["uri"])))
+    }
     pub fn fresh(&self, top: &[Card]) -> Answer<Vec<Card>> {
         let found = mixes::together(&self.unheard(top)?, |name| {
             let answer = self.get(&format!("/search?q={}&type=artist&limit=5", encode(name)))?;
@@ -304,9 +328,10 @@ impl WebApi {
     /// The artists and songs of the last weeks, and the saved albums.
     pub fn shelves(&self) -> Answer<Shelves> {
         let albums = self.get("/me/albums?limit=50")?["items"].as_array().into_iter().flatten().map(|a| card(&a["album"])).collect();
-        let artists = match self.top_artists() { Err(ApiError::Http(403, _)) => return Ok(Shelves { albums, closed: true, ..Default::default() }), answer => answer? };
+        let shows = self.get("/me/shows?limit=50").map_or(vec![], |s| s["items"].as_array().into_iter().flatten().map(|s| card(&s["show"])).collect());
+        let artists = match self.top_artists() { Err(ApiError::Http(403, _)) => return Ok(Shelves { albums, shows, closed: true, ..Default::default() }), answer => answer? };
         let top = self.get("/me/top/tracks?time_range=short_term&limit=10")?;
-        Ok(Shelves { albums, artists, top: top["items"].as_array().into_iter().flatten().map(track).collect(), ..Default::default() })
+        Ok(Shelves { albums, shows, artists, top: top["items"].as_array().into_iter().flatten().map(track).collect(), ..Default::default() })
     }
 
     /// A playlist, an album or `liked`. `old` is what is kept on the disk: it is given back while the snapshot is the same.
@@ -338,6 +363,7 @@ impl WebApi {
             let kind = match album["album_type"].as_str() { Some("single") => "Сингл", Some("compilation") => "Сборник", _ => "Альбом" };
             return Ok(List { uri: uri.into(), name: parent.name, kind: kind.into(), cover, people: named(&album["artists"]), total: tracks.len() as u32, description: words(&album["release_date"]), tracks, ..Default::default() });
         }
+        if uri.contains(":show:") { return self.podcast(uri, id, old); }
         if uri.starts_with(MIX) { return self.mix(uri, old); }
         if mixes::is_made(uri) && let Some(old) = old.filter(|l| l.snapshot == mixes::made_at(uri) && !l.tracks.is_empty()) {
             let mut list = old.clone();
@@ -346,6 +372,25 @@ impl WebApi {
         }
         // of the lists that Spotify has made itself it refuses either everything or only the songs
         match self.playlist(uri, id, old, me) { Err(ApiError::Http(403 | 404, _)) if let Some(list) = self.made(uri, old) => Ok(list), list => list }
+    }
+
+    /// A podcast with its newest episodes. The older ones that were asked for already stay.
+    fn podcast(&self, uri: &str, id: &str, old: Option<&List>) -> Answer<List> {
+        let about = self.get(&format!("/shows/{id}"))?;
+        let show = Named { name: words(&about["name"]), uri: uri.into() };
+        let page = self.get(&format!("/shows/{id}/episodes?limit=50"))?;
+        let mut tracks: Vec<Track> = page["items"].as_array().into_iter().flatten().filter(|e| e["uri"].is_string()).map(|e| episode(e, &show, &about["images"])).collect();
+        if let Some((at, old)) = old.and_then(|old| Some((old.tracks.iter().position(|t| Some(&t.uri) == tracks.last().map(|l| &l.uri))?, old))) { tracks.extend_from_slice(&old.tracks[at + 1..]); }
+        Ok(List { uri: uri.into(), name: show.name, kind: "Подкаст".into(), cover: image(&about["images"], 140), people: vec![Named { name: words(&about["publisher"]), uri: String::new() }], total: page["total"].as_u64().unwrap_or(0) as u32, description: words(&about["description"]), tracks, ..Default::default() })
+    }
+    /// The next fifty episodes.
+    pub fn older(&self, list: &List) -> Answer<List> {
+        let page = self.get(&format!("/shows/{}/episodes?limit=50&offset={}", list.uri.rsplit(':').next().unwrap_or(""), list.tracks.len()))?;
+        let (mut list, show) = (list.clone(), Named { name: list.name.clone(), uri: list.uri.clone() });
+        let more: Vec<Track> = page["items"].as_array().into_iter().flatten().filter(|e| e["uri"].is_string()).map(|e| episode(e, &show, &Value::Null)).filter(|e| !list.tracks.iter().any(|t| t.uri == e.uri)).collect();
+        if more.is_empty() { list.total = list.tracks.len() as u32; }
+        list.tracks.extend(more);
+        Ok(list)
     }
 
     fn playlist(&self, uri: &str, id: &str, old: Option<&List>, me: &str) -> Answer<List> {
@@ -388,15 +433,19 @@ impl WebApi {
     }
 
     pub fn search(&self, words: &str) -> Answer<Found> {
-        let answer = self.get(&format!("/search?q={}&type=track,album,playlist,artist&limit=10", encode(words)))?;
+        let answer = self.get(&format!("/search?q={}&type=track,album,playlist,artist,show&limit=10", encode(words)))?;
         let cards = |kind: &str| answer[kind]["items"].as_array().into_iter().flatten().filter(|c| c["uri"].is_string()).map(card).collect();
-        Ok(Found { words: words.into(), tracks: answer["tracks"]["items"].as_array().into_iter().flatten().map(track).collect(), albums: cards("albums"), playlists: cards("playlists"), artists: cards("artists") })
+        Ok(Found { words: words.into(), tracks: answer["tracks"]["items"].as_array().into_iter().flatten().map(track).collect(), albums: cards("albums"), playlists: cards("playlists"), artists: cards("artists"), shows: cards("shows") })
     }
 
     /// Starts the track inside of its playlist; without a track, the playlist from its beginning.
     pub fn play(&self, context: &str, uri: Option<&str>, ms: u32, device: &str) -> Answer<()> {
         let body = match uri { Some(uri) => json!({ "context_uri": context, "offset": { "uri": uri }, "position_ms": ms }), None => json!({ "context_uri": context }) };
-        self.call("PUT", &play_at(device), Some(body)).map(|_| ())
+        match self.call("PUT", &play_at(device), Some(body)) {
+            // that a podcast can be the place to play from is nowhere promised
+            Err(ApiError::Http(400 | 403, _)) if context.contains(":show:") && uri.is_some() => self.play_tracks(&[uri.unwrap_or("").to_string()], ms, device),
+            answer => answer.map(|_| ()),
+        }
     }
     pub fn play_tracks(&self, uris: &[String], ms: u32, device: &str) -> Answer<()> {
         self.call("PUT", &play_at(device), Some(json!({ "uris": uris, "position_ms": ms }))).map(|_| ())
@@ -498,6 +547,14 @@ fn joined(top: Vec<Track>, total: usize, old: &[Track]) -> Option<Vec<Track>> {
     Some(top.into_iter().chain(old[same..].iter().cloned()).collect())
 }
 
+/// An episode as a song: its podcast stands for the artist and the album.
+fn episode(e: &Value, show: &Named, images: &Value) -> Track {
+    let images = if e["images"].as_array().is_some_and(|i| !i.is_empty()) { &e["images"] } else { images };
+    let point = &e["resume_point"];
+    Track { artists: vec![show.clone()], album: show.clone(), cover: image(images, 44), cover_large: image(images, 242), released: words(&e["release_date"]),
+        heard: if point["fully_played"] == true { OVER } else { point["resume_position_ms"].as_u64().unwrap_or(0) as u32 }, ..track(e) }
+}
+
 fn dated(list: &List) -> bool { list.tracks.iter().any(|t| !t.released.is_empty()) || list.tracks.iter().all(|t| t.local || t.album.name.is_empty()) }
 
 fn track(t: &Value) -> Track {
@@ -518,7 +575,7 @@ fn row(r: &Value) -> Track {
 
 fn card(c: &Value) -> Card {
     let kind = words(&c["type"]);
-    let below = match kind.as_str() { "playlist" => words(&c["owner"]["display_name"]), "album" => named(&c["artists"]).iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "), _ => String::new() };
+    let below = match kind.as_str() { "playlist" => words(&c["owner"]["display_name"]), "show" => words(&c["publisher"]), "album" => named(&c["artists"]).iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "), _ => String::new() };
     Card { uri: words(&c["uri"]), name: words(&c["name"]), below, cover: image(&c["images"], 160), year: words(&c["release_date"]).chars().take(4).collect(), round: kind == "artist", mine: words(&c["owner"]["id"]) }
 }
 
@@ -722,6 +779,37 @@ pub(crate) mod tests {
         }
         let (api, _, _) = server(|p, _| if p.starts_with("POST") { ok(TOKEN) } else { (404, String::new(), "{}".into()) });
         assert!(matches!(api.list("spotify:playlist:x", None, "me"), Err(ApiError::Http(404, _))));
+    }
+
+    #[test]
+    fn new_albums_come_from_the_open_catalogue() {
+        let new = crate::own::date(sky::now_ms() as u64 / 1000 - 5 * 86_400)[..10].to_string();
+        let (api, _, _) = server(move |p, _| if p.starts_with("POST") { ok(TOKEN) }
+            else if p.contains("/me/following") { ok(r#"{"artists":{"items":[{"name":"A","type":"artist"},{"name":"B","type":"artist"}],"cursors":{}}}"#) }
+            else if p.contains("/search/artist") { let n = p.chars().last().unwrap(); ok(json!({ "data": [{ "id": n as u32, "name": n.to_string(), "nb_fan": 5 }] }).to_string()) }
+            else if p.contains("/artist/65/albums") { ok(json!({ "data": [{ "title": "New", "release_date": new, "cover_medium": "c" }, { "title": "Old", "release_date": "2001-01-01" }] }).to_string()) }
+            else if p.contains("/artist/") { ok(r#"{"data":[]}"#) }
+            else if p.contains("/search?") { ok(r#"{"albums":{"items":[{"uri":"other","name":"New","artists":[{"name":"X"}]},{"uri":"spotify:album:n","name":"New","artists":[{"name":"A"}]}]}}"#) } else { (404, String::new(), "{}".into()) });
+        let cards = api.released(&[Card { name: "A".into(), ..Default::default() }]).unwrap();
+        assert_eq!(cards.iter().map(|c| (c.name.as_str(), c.below.as_str(), c.cover.as_str())).collect::<Vec<_>>(), [("New", "A", "c")]);
+        assert_eq!(api.find_release(&cards[0].uri).unwrap(), Some("spotify:album:n".to_string()));
+        assert_eq!(api.find_release("rustify:release:Nobody\nNew").unwrap(), None);
+    }
+
+    #[test]
+    fn a_podcast_goes_on_where_it_was_left() {
+        let (api, log, _) = server(|p, _| if p.starts_with("POST") { ok(TOKEN) }
+            else if p.contains("offset=2") { ok(r#"{"total":3,"items":[{"uri":"spotify:episode:c","name":"C"}]}"#) }
+            else if p.contains("/episodes") { ok(r#"{"total":3,"items":[{"uri":"spotify:episode:a","name":"A","duration_ms":9000,"release_date":"2026-01-02","images":[{"url":"e"}],"resume_point":{"resume_position_ms":7}},{"uri":"spotify:episode:b","name":"B","resume_point":{"fully_played":true}}]}"#) }
+            else if p.contains("/shows/s") { ok(r#"{"name":"Show","publisher":"P","images":[{"url":"i"}]}"#) }
+            else if p.contains("context_uri") { (403, String::new(), "{}".into()) } else { ok("{}") });
+        let list = api.list("spotify:show:s", None, "me").unwrap();
+        assert_eq!(list.tracks.iter().map(|t| (t.name.as_str(), t.heard, t.cover.as_str(), t.artist_names())).collect::<Vec<_>>(), [("A", 7, "e", "Show".to_string()), ("B", OVER, "i", "Show".to_string())]);
+        let more = api.older(&list).unwrap();
+        assert_eq!((more.tracks.len(), more.total), (3, 3));
+        assert_eq!(api.list("spotify:show:s", Some(&more), "me").unwrap().tracks.len(), 3, "the older ones stay");
+        api.play("spotify:show:s", Some("spotify:episode:a"), 7, "d").ok();
+        assert!(log.lock().unwrap().iter().any(|l| l.starts_with("PUT /me/player/play")));
     }
 
     #[test]

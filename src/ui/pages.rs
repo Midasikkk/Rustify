@@ -129,6 +129,7 @@ pub fn home(ui: &Ui) {
             let own = shelves.artists.iter().take(7).map(|a| Card { uri: format!("{}{}", mixes::MIX, a.uri.rsplit(':').next().unwrap_or("")), name: trf!("Микс: {}", "{} Mix", a.name), cover: a.cover.clone(), ..Default::default() });
             f.tiles(&std::iter::once(new).chain(own).collect::<Vec<_>>());
         }
+        if !shelves.released.is_empty() { f.head(tr!("Новые релизы", "New releases"), HEAD); f.cards(&shelves.released, 116.0); }
         f.head(tr!("Миксы Spotify", "Spotify's mixes"), HEAD);
         if shelves.mixes.len() < 6 { f.note(tr!("Вставь в поиск ссылку на микс из Spotify, и он останется здесь", "Paste a link to a Spotify mix into the search to keep it here")); }
         if !shelves.mixes.is_empty() { f.tiles(&shelves.mixes); }
@@ -142,6 +143,7 @@ pub fn home(ui: &Ui) {
         if !shelves.artists.is_empty() { f.head(tr!("Твои исполнители", "Your artists"), HEAD); f.cards(&shelves.artists, 116.0); }
         if !shelves.top.is_empty() { f.head(tr!("Чаще всего за месяц", "Most played this month"), HEAD); f.tracks(&shelves.top, 0); }
         if !shelves.albums.is_empty() { f.head(tr!("Альбомы", "Albums"), HEAD); f.cards(&shelves.albums, 116.0); }
+        if !shelves.shows.is_empty() { f.head(tr!("Подкасты", "Podcasts"), HEAD); f.cards(&shelves.shows, 116.0); }
         if !ui.s.recent.is_empty() { f.head(tr!("Недавно играло", "Recently played"), HEAD); f.tracks(&ui.s.recent, shelves.top.len()); }
     });
 }
@@ -165,11 +167,11 @@ pub fn search(ui: &Ui) {
             return f.note(if ui.s.unfound { tr!("Поиск не ответил, нажми Enter, чтобы повторить", "The search didn't answer, press Enter to try again") } else { tr!("Ищу…", "Searching…") });
         }
         if found.words.is_empty() { return f.note(tr!("Введи название, исполнителя или альбом в поле сверху", "Type a title, artist or album in the field above")); }
-        if found.tracks.is_empty() && found.albums.is_empty() && found.playlists.is_empty() { return f.note(&trf!("По запросу «{}» ничего нет", "Nothing found for \"{}\"", found.words)); }
+        if found.tracks.is_empty() && found.albums.is_empty() && found.playlists.is_empty() && found.shows.is_empty() { return f.note(&trf!("По запросу «{}» ничего нет", "Nothing found for \"{}\"", found.words)); }
         if ui.s.add_to.is_none() { f.head(tr!("Треки", "Tracks"), HEAD); }
         f.tracks(&found.tracks, 0);
         if ui.s.add_to.is_some() { return; }
-        for (words, cards) in [(tr!("Исполнители", "Artists"), &found.artists), (tr!("Альбомы", "Albums"), &found.albums), (tr!("Плейлисты", "Playlists"), &found.playlists)] { if !cards.is_empty() { f.head(words, HEAD); f.cards(cards, 156.0); } }
+        for (words, cards) in [(tr!("Исполнители", "Artists"), &found.artists), (tr!("Альбомы", "Albums"), &found.albums), (tr!("Плейлисты", "Playlists"), &found.playlists), (tr!("Подкасты", "Podcasts"), &found.shows)] { if !cards.is_empty() { f.head(words, HEAD); f.cards(cards, 156.0); } }
     });
 }
 

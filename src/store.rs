@@ -52,14 +52,14 @@ pub struct Settings {
     pub guest: bool, // the Client ID came with the invitation of a friend
     pub client: String, pub theme: String, pub quality: u8, pub volume: u8, pub place: Option<[i32; 4]>, pub maximized: bool, pub page: String, pub folded: bool,
     pub people: BTreeMap<String, String>, pub orders: BTreeMap<String, Sort>, pub columns: [bool; 5], pub fade: u16, pub keys: [Option<Combo>; 6], pub around: Around, pub stars_beat: bool, pub strip: Option<[i32; 2]>,
-    pub english: bool,
+    pub english: bool, pub meaning: bool, pub reading: bool, // the latter two stand under the lyrics
     pub tray: bool, pub tray_told: bool, // the cross puts the window into the tray; that was explained once
     pub start: Start, // what it opens with
     pub friends: Option<bool>, // the friends are on; whether they see what plays here
     pub discord_all: bool, // else only files are told to Discord: it has the songs of Spotify from Spotify itself
 }
 impl Default for Settings {
-    fn default() -> Settings { Settings { tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
+    fn default() -> Settings { Settings { meaning: false, reading: false, tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
 }
 
 impl Settings {
@@ -85,6 +85,8 @@ impl Settings {
                 ("keys", name) => if let Some(n) = KEYS.iter().position(|k| *k == name) { s.keys[n] = value.split_once(' ').and_then(|(with, key)| Some((with.parse().ok().filter(|w| *w < 8)?, key.parse().ok().filter(|k| *k < 255)?))); },
                 (_, "around") => s.around = Around::parse(value),
                 (_, "stars_beat") => s.stars_beat = value != "off",
+                (_, "meaning") => s.meaning = value == "on",
+                (_, "reading") => s.reading = value == "on",
                 (_, "tray") => s.tray = value != "off",
                 (_, "tray_told") => s.tray_told = value == "yes",
                 (_, "language") => s.english = value == "en",
@@ -107,6 +109,7 @@ impl Settings {
         let mut text = format!("client = {}\ntheme = {}\nquality = {}\nvolume = {}\nplace = {place}\nmaximized = {}\npage = {}\nstart = {}\nstart_name = {}\nlyrics = {}\ncolumns = {}\naround = {}\nstars_beat = {}\ndiscord = {}\nfade = {}\nstrip = {}\nlanguage = {}\n\n[people]\n", self.client, self.theme, self.quality, self.volume, if self.maximized { "yes" } else { "no" }, self.page, self.start.key(), if let Start::At(_, name) = &self.start { name } else { "" }, if self.folded { "folded" } else { "open" },
             Column::ALL.into_iter().filter(|c| self.columns[*c as usize]).map(|c| c.order().key()).collect::<Vec<_>>().join(" "), self.around.key(), if self.stars_beat { "on" } else { "off" }, if self.discord_all { "all" } else { "files" }, self.fade, self.strip.map_or(String::new(), |p| p.map(|n| n.to_string()).join(" ")), if self.english { "en" } else { "ru" });
         if self.guest { text.insert_str(0, "guest = yes\n"); }
+        for (on, name) in [(self.meaning, "meaning"), (self.reading, "reading")] { if on { text.insert_str(0, &format!("{name} = on\n")); } }
         if !self.tray { text.insert_str(0, "tray = off\n"); }
         if self.tray_told { text.insert_str(0, "tray_told = yes\n"); }
         if let Some(shown) = self.friends { text.insert_str(0, if shown { "friends = on\n" } else { "friends = hidden\n" }); }

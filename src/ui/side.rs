@@ -18,6 +18,11 @@ pub fn draw(ui: &Ui) {
     d.text(tr!("Текст трека", "Lyrics"), HEAD, rect(c.side, 455.49, 280.0, 22.0), ui.text());
     ui.button(if ui.s.lyrics_folded { "unfold" } else { "fold" }, (c.side + 315.41, 466.53), 16.0, 32.0, ui.text(), Action::FoldLyrics);
     if !ui.s.lyrics_folded {
+        if let Lyrics::Timed(_) | Lyrics::Plain(_) = ui.s.lyrics {
+            let at = (c.side + 172.0, 466.53);
+            d.text_at("Aя", BODY_BOLD, Rect::around(at, 30.0, 24.0), if ui.s.under_on { ui.accent() } else { ui.dim().fade(0.6).mix(ui.text(), ui.on(&Action::UnderMenu)) }, Align::Center);
+            ui.hit(Rect::around(at, 34.0, 28.0), Action::UnderMenu);
+        }
         if let Lyrics::Timed(_) = ui.s.lyrics {
             // for a text that was written for another version of the song
             let shift = ui.s.shift;

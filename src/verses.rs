@@ -34,7 +34,7 @@ struct Row { top: f32, high: f32, way: Vec<(f32, f32)> }
 struct Verse { root: IDCompositionVisual2, y: Glide, light: Glide, sung: bool, again: bool, whole: IDCompositionVisual2, surface: IDCompositionSurface }
 
 struct Song {
-    key: String, look: Look, root: IDCompositionVisual2, lines: Vec<Line>, places: Vec<(f32, f32)>, shown: HashMap<usize, Verse>,
+    key: String, look: Look, root: IDCompositionVisual2, lines: Vec<Line>, under: Vec<String>, places: Vec<(f32, f32)>, shown: HashMap<usize, Verse>,
     scroll: f32, current: Option<usize>, hover: Option<usize>, clock: Clock, thumb: Option<(IDCompositionVisual2, Glide, f32)>, pace: f32,
 }
 
@@ -45,7 +45,12 @@ pub fn current(lines: &[Line], ms: f64) -> Option<usize> { lines.iter().rpositio
 
 fn hard(visual: &IDCompositionVisual2) -> Result<()> { unsafe { visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD) } }
 
+/// What stands under a line: smaller than the line itself.
+fn below(look: &Look) -> (Style, f32) { let size = (look.style.size() * if look.large { 0.5 } else { 0.72 }).round(); (crate::assets::style(crate::assets::Face::Text, size as u32), (size * 1.35).round()) }
+fn under_high(assets: &Assets, look: &Look, words: &str) -> f32 { if words.is_empty() { 0.0 } else { let (style, line) = below(look); assets.rows(words, style, look.area.w, line) as f32 * line + 2.0 } }
+
 impl Song {
+    fn under(&self, i: usize) -> &str { self.under.get(i).map_or("", |w| w.as_str()) }
     fn px(&self, units: f32) -> f32 { units * self.look.scale }
     fn high(&self) -> f32 { self.places.last().map_or(0.0, |p| p.0 + p.1) + if self.look.large { self.look.area.h * 0.5 } else { 20.0 } }
     fn end(&self) -> f32 { (self.high() - self.look.area.h).max(0.0) }
@@ -79,7 +84,11 @@ impl Song {
         draw_on(&surface, |context| if let Ok(d) = Draw::new(context, assets, look.scale) {
             if line.words.is_empty() { for n in 0..3 { let (x, y) = self.dot(n); d.circle((x + ROOM, y + ROOM), look.style.size() * 0.2, look.light); } }
             else if shine { d.glow(&line.text(), look.style, look.line, ROOM, ROOM, look.area.w, look.light); }
-            else { d.paragraph(&line.text(), look.style, look.line, ROOM, ROOM, look.area.w, look.light); }
+            else {
+                let main = d.paragraph(&line.text(), look.style, look.line, ROOM, ROOM, look.area.w, look.light);
+                let (style, small) = below(&look);
+                if !self.under(i).is_empty() { d.paragraph(self.under(i), style, small, ROOM, ROOM + main + 2.0, look.area.w, look.light.fade(0.8)); }
+            }
             d.finish();
         })?;
         Ok(surface)
@@ -208,6 +217,14 @@ impl Song {
                 let dark = strip(&verse.surface, &verse.root, Some(EDGE[EDGE.len() - 1]), None, 0.0)?;
                 if from != dim && runs { fade(&dark, &ease(composition, from, dim, 0.35, 0.0)?)?; } else { opacity(&dark, dim)?; }
             }
+            if !self.under(i).is_empty() {
+                let part = composition.CreateVisual()?;
+                part.SetContent(&verse.surface)?;
+                let main = self.places[i].1 - under_high(assets, &self.look, self.under(i));
+                part.SetClip2(&D2D_RECT_F { left: 0.0, top: ((main + ROOM) * scale).round(), right: whole, bottom: self.px(self.places[i].1 + 2.0 * ROOM) })?;
+                verse.root.AddVisual(&part, false, None)?;
+                if from < 1.0 && runs { fade(&part, &ease(composition, from, 1.0, 0.35, 0.0)?)?; }
+            }
             // the glow dies away after the last word
             let after = last as f64 * 1000.0;
             if !runs { return opacity(&shine, if ms < after { 1.0 } else { 0.0 }); }
@@ -298,13 +315,13 @@ impl Song {
 impl Verses {
     pub fn create(composition: &IDCompositionDesktopDevice) -> Result<Verses> { Ok(Verses { root: unsafe { composition.CreateVisual()? }, song: None, leaving: vec![] }) }
 
-    pub fn shows(&self, key: &str, look: Look, words: &Lyrics) -> bool {
+    pub fn shows(&self, key: &str, look: Look, words: &Lyrics, under: &[String]) -> bool {
         let count = match words { Lyrics::Timed(lines) => lines.len(), Lyrics::Plain(lines) => lines.len(), _ => 0 };
-        self.song.as_ref().is_some_and(|s| s.key == key && s.look == look && s.lines.len() == count)
+        self.song.as_ref().is_some_and(|s| s.key == key && s.look == look && s.lines.len() == count && s.under == under)
     }
 
     /// Shows the lyrics of a song; other ones fade away.
-    pub fn show(&mut self, composition: &IDCompositionDesktopDevice, assets: &Assets, key: &str, lines: &[Line], look: Look, clock: Clock) -> Result<()> {
+    pub fn show(&mut self, composition: &IDCompositionDesktopDevice, assets: &Assets, key: &str, lines: &[Line], under: &[String], look: Look, clock: Clock) -> Result<()> {
         // another size of the window: the same lyrics without a show
         let quiet = self.song.as_ref().is_some_and(|s| s.key == key && s.look.large == look.large);
         self.hide(composition, if quiet { 0.0 } else { 0.25 })?;
@@ -316,15 +333,15 @@ impl Verses {
             self.root.AddVisual(&root, false, None)?;
         }
         let mut y = look.top;
-        let places = lines.iter().map(|l| {
-            let high = if l.words.is_empty() { look.line } else { assets.rows(&l.text(), look.style, look.area.w, look.line) as f32 * look.line };
+        let places = lines.iter().enumerate().map(|(i, l)| {
+            let high = if l.words.is_empty() { look.line } else { assets.rows(&l.text(), look.style, look.area.w, look.line) as f32 * look.line + under_high(assets, &look, under.get(i).map_or("", |w| w.as_str())) };
             let place = (y, high);
             y += high + look.gap;
             place
         }).collect();
         let mut paces: Vec<f32> = lines.iter().flat_map(|l| l.words.windows(2).map(|w| (w[1].0 - w[0].0) as f32 / w[0].1.chars().filter(|c| c.is_alphanumeric()).count().max(1) as f32)).collect();
         paces.sort_by(f32::total_cmp);
-        let mut song = Song { key: key.into(), look, root, lines: lines.to_vec(), places, shown: HashMap::new(), scroll: 0.0, current: None, hover: None, clock, thumb: None, pace: paces.get(paces.len() / 2).copied().unwrap_or(80.0) };
+        let mut song = Song { key: key.into(), look, root, lines: lines.to_vec(), under: under.to_vec(), places, shown: HashMap::new(), scroll: 0.0, current: None, hover: None, clock, thumb: None, pace: paces.get(paces.len() / 2).copied().unwrap_or(80.0) };
         if !look.large && song.high() > area.h {
             let visual = unsafe { composition.CreateVisual()? };
             let track = crate::ui::side::track(area);
@@ -379,9 +396,9 @@ impl Verses {
         }
         if !first && (song.scroll - old).abs() > song.look.area.h * 1.2 {
             // a jump to another part of the song: the lines there come instead of a long way
-            let (key, lines, look) = (song.key.clone(), song.lines.clone(), song.look);
+            let (key, lines, under, look) = (song.key.clone(), song.lines.clone(), song.under.clone(), song.look);
             self.hide(composition, 0.25)?;
-            self.show(composition, assets, &key, &lines, look, clock)?;
+            self.show(composition, assets, &key, &lines, &under, look, clock)?;
             return self.follow(composition, assets, clock, false, true);
         }
         song.arrange(composition, assets, if first { song.scroll } else { old }, if first { 0.0 } else { 0.85 }, 0.0)?;
@@ -446,7 +463,7 @@ mod tests {
         let composition = device(&assets);
         let lines: Vec<Line> = (0..5).map(|n| Line { from: n * 3000, to: n * 3000 + 2900, words: vec![(n * 3000, "one ".into()), (n * 3000 + 1000, "two".into())] }).collect();
         let mut verses = Verses::create(&composition).unwrap();
-        verses.show(&composition, &assets, "a", &lines, LOOK, at(1000.0)).unwrap();
+        verses.show(&composition, &assets, "a", &lines, &[], LOOK, at(1000.0)).unwrap();
         verses.follow(&composition, &assets, at(1000.0), false, true).unwrap();
         // the user goes on; the clock is put right just as the next line begins; the user goes back
         for (ms, old, new) in [(7000.0, 0, 2), (9020.0, 2, 3), (4000.0, 3, 1)] {
