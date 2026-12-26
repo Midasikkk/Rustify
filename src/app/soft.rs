@@ -100,7 +100,8 @@ impl App {
         let pause = self.active; // the phone is not to be paused
         self.before_restart();
         self.sets += 1;
-        if let Some(follow) = follow { (self.flow, self.state.setup.follow_flow, self.state.setup.gapless) = (follow.flow, follow.flow, follow.gapless); }
+        if let Some(follow) = follow {
+            self.changing = Some(follow); (self.flow, self.state.setup.follow_flow, self.state.setup.gapless) = (follow.flow, follow.flow, follow.gapless); }
         if let Some(sound) = &self.sound { sound.set(self.settings.sound(), follow, pause); }
         self.say(tr!("Перезапускаю звук", "Restarting the sound"));
     }
@@ -122,7 +123,7 @@ impl App {
         themes.sort_by(|a, b| a.0.cmp(&b.0));
         let setup = &mut self.state.setup;
         (setup.level, setup.device, setup.exclusive, setup.cache_gb) = (self.settings.level, self.settings.device.clone(), self.settings.exclusive, self.settings.cache_gb);
-        let follow = crate::account::read(&self.folder.join("soloist"));
+        let follow = self.changing.unwrap_or_else(|| crate::account::read(&self.folder.join("soloist")));
         (setup.follow_flow, setup.gapless, setup.devices) = (follow.flow, follow.gapless, crate::listen::outputs());
         self.flow = follow.flow; // it may have been changed on another device
         setup.autoplay = self.settings.autoplay;

@@ -42,6 +42,7 @@ impl App {
     }
     /// The sound goes slowly, then it is a pause as any other.
     pub(super) fn doze(&mut self, ms: u32) {
+        self.play_when = None;
         self.state.sleep = Sleep::Off;
         self.dirty = true;
         if !self.state.now.playing { return; }
