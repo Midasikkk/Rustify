@@ -89,6 +89,6 @@ impl App {
         self.state.back.retain(|p| *p != gone);
         self.state.forward.retain(|p| *p != gone);
         self.state.find_owned();
-        self.say(tr!("Плейлист удалён. Вернуть его можно 90 дней на сайте Spotify, в настройках аккаунта", "The playlist is deleted. For 90 days you can bring it back on Spotify's site, in the account settings"));
+        self.say(tr!("Плейлист удалён. Сайт Spotify вернёт его в течение 90 дней", "Playlist deleted. Spotify's site can restore it for 90 days"));
     }
 }

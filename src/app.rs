@@ -949,8 +949,10 @@ impl App {
                 }
                 Event::List(uri, _, Err(ApiError::Http(404 | 403, _))) if !self.state.lists.contains_key(&uri) => {
                     let card = self.state.cards.iter().chain(&self.state.found.playlists).chain(&self.state.shelves.heard).find(|c| c.uri == uri).cloned().unwrap_or_default();
-                    self.state.lists.insert(uri.clone(), List { uri, name: card.name, kind: "Плейлист".into(), cover: card.cover, people: vec![Named { name: card.below, uri: String::new() }], ..Default::default() });
+                    let show = uri.starts_with("spotify:show:");
+                    self.state.lists.insert(uri.clone(), List { uri, name: card.name, kind: if show { "Подкаст" } else { "Плейлист" }.into(), cover: card.cover, people: vec![Named { name: card.below, uri: String::new() }], ..Default::default() });
                     self.order_rows();
+                    if show { self.play_when = None; return self.say(tr!("Spotify не показывает этот подкаст в стране твоего аккаунта", "Spotify doesn't offer this podcast in your account's country")); }
                     self.say(tr!("Список треков этого плейлиста Spotify другим программам не отдаёт, но включить его можно", "Spotify doesn't share this playlist's tracks with other apps, but you can still play it"));
                     if let Some(uri) = self.play_when.take() { self.play_list(&uri); }
                 }

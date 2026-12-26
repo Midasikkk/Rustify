@@ -2,7 +2,10 @@
 use super::*;
 
 const LONG: u32 = 8000; // milliseconds: so slowly the sound goes when the time is over
-const END: u32 = 3000; // the same at the end of a song
+const END: u32 = 2000; // the same at the end of a song
+
+/// Whether a song has to go now to be silent before the next one flows into it (`flow` milliseconds before the end). The look comes once a second.
+fn ends(at: u32, length: u32, flow: u32) -> bool { length > 0 && at + END + flow + 1000 >= length }
 
 impl App {
     pub(super) fn sleep_menu(&mut self) {
@@ -33,7 +36,7 @@ impl App {
     }
     /// While a song plays: whether it is just ending and the music has to stop with it.
     pub(super) fn song_ends(&mut self, at: u32, length: u32) -> bool {
-        if self.state.sleep != Sleep::Song || !self.state.now.playing || length == 0 || self.start_uri.is_some() || at + END + 600 < length { return false; }
+        if self.state.sleep != Sleep::Song || !self.state.now.playing || self.start_uri.is_some() || !ends(at, length, if self.file.is_some() { 0 } else { FLOW }) { return false; }
         self.doze(END);
         true
     }
@@ -46,5 +49,17 @@ impl App {
         let soft = self.state.away.is_none() && (self.file.is_some() || self.active && self.start_uri.is_none());
         if soft { self.soften_in(false, ms); self.stop_clock(); } else { self.pair.led = true; self.play_pause(); self.pair.led = false; }
         self.say(tr!("Музыка выключена по таймеру. Спокойной ночи", "The timer turned the music off. Good night"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_silent_before_the_next_song() {
+        let first = |flow| (0..261).map(|s| s * 1000 + 999).find(|at| ends(*at, 261_013, flow)).unwrap();
+        assert!(first(FLOW) + END <= 261_013 - FLOW && first(0) + END <= 261_013);
+        assert!(!ends(200_000, 261_013, FLOW) && !ends(5000, 0, FLOW));
     }
 }
