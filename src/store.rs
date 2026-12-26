@@ -51,7 +51,7 @@ fn write(file: &Path, bytes: &[u8]) {
 pub struct Settings {
     pub guest: bool, // the Client ID came with the invitation of a friend
     pub client: String, pub theme: String, pub quality: u8, pub volume: u8, pub place: Option<[i32; 4]>, pub maximized: bool, pub page: String, pub folded: bool,
-    pub people: BTreeMap<String, String>, pub orders: BTreeMap<String, Sort>, pub columns: [bool; 5], pub fade: u16, pub keys: [Option<Combo>; 6], pub around: Around, pub stars_beat: bool, pub strip: Option<[i32; 2]>,
+    pub people: BTreeMap<String, String>, pub orders: BTreeMap<String, Sort>, pub columns: [bool; 6], pub fade: u16, pub keys: [Option<Combo>; 6], pub around: Around, pub stars_beat: bool, pub strip: Option<[i32; 2]>,
     pub english: bool, pub meaning: bool, pub reading: bool, // the latter two stand under the lyrics
     pub tray: bool, pub tray_told: bool, // the cross puts the window into the tray; that was explained once
     pub start: Start, // what it opens with
@@ -59,7 +59,7 @@ pub struct Settings {
     pub discord_all: bool, // else only files are told to Discord: it has the songs of Spotify from Spotify itself
 }
 impl Default for Settings {
-    fn default() -> Settings { Settings { meaning: false, reading: false, tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
+    fn default() -> Settings { Settings { meaning: false, reading: false, tray: true, tray_told: false, guest: false, friends: None, client: String::new(), theme: "Звёздная ночь".into(), quality: 4, volume: 50, place: None, maximized: false, page: String::new(), folded: false, people: BTreeMap::new(), orders: BTreeMap::new(), columns: [false, true, true, false, true, false], fade: 800, keys: COMBOS, around: Around::Glow, stars_beat: true, strip: None, discord_all: false, english: false, start: Start::Home } }
 }
 
 impl Settings {
@@ -132,7 +132,7 @@ mod tests {
         s.people.insert("id1".into(), "*_*".into());
         s.people.insert("id2".into(), String::new());
         s.orders.insert("spotify:playlist:p".into(), Sort { by: Order::Added, turned: true });
-        s.columns = [true, false, true, true, false];
+        s.columns = [true, false, true, true, false, true];
         (s.around, s.stars_beat, s.fade, s.strip, s.discord_all, s.english, s.friends, s.start) = (Around::Ring, false, 1500, Some([-5, 40]), true, true, Some(false), Start::at(Page::List("spotify:album:b".into()), " A =\nb "));
         (s.keys[1], s.keys[2], s.tray, s.tray_told) = (Some((6, 0x78)), None, false, true);
         assert_eq!(Settings::parse(&s.text()), s);

@@ -28,11 +28,12 @@ pub fn table(state: &State, list: &List) -> Table {
         Column::Added => list.tracks.iter().any(|t| !t.added_at.is_empty()),
         Column::Released => !album && list.tracks.iter().any(|t| !t.released.is_empty()),
         Column::Length => false,
+        Column::Plays => true,
     };
     let mut shown: Vec<Column> = Column::ALL.into_iter().filter(known).collect();
     // six parts for the name, four for the album, three for everything else; what has no room is left out
     let parts = |what: Column| if what == Column::Album { 4.0 } else { 3.0 };
-    let least = |what: Column| if what == Column::By { 206.0 } else { 146.0 };
+    let least = |what: Column| match what { Column::By => 206.0, Column::Plays => 126.0, _ => 146.0 };
     loop {
         let part = (right - LEFT) / (6.0 + shown.iter().map(|w| parts(*w)).sum::<f32>());
         let wide = |what: Column| (parts(what) * part).max(least(what));
@@ -43,7 +44,7 @@ pub fn table(state: &State, list: &List) -> Table {
             return Table { name: end - wide - 10.0, cells: vec![(one, end - wide, wide + 16.0)], length, short: true };
         }
         if name - LEFT < 230.0 && !shown.is_empty() {
-            let last = [Column::Released, Column::Album, Column::By, Column::Added].into_iter().find(|w| shown.contains(w));
+            let last = [Column::Released, Column::Album, Column::By, Column::Added, Column::Plays].into_iter().find(|w| shown.contains(w));
             shown.retain(|w| Some(*w) != last);
             continue;
         }
@@ -205,6 +206,7 @@ pub fn row(ui: &Ui, track: &Track, n: usize, y: f32, seen: Rect, table: &Table) 
             Column::Added => { d.text(&ago(&track.added_at, ui.s.now_ms, table.short), BODY, place, quiet); }
             Column::Released => { d.text(&if table.short { track.released.chars().take(4).collect() } else { day(&track.released) }, BODY, place, quiet); }
             Column::Length => {}
+            Column::Plays => { let n = crate::stats::plays(&track.uri); d.text(&if n == 0 { "—".to_string() } else { n.to_string() }, BODY.even(), place, if n == 0 { quiet.fade(0.5) } else { quiet }); }
         }
     }
     if table.length { d.text_at(&clock(track.ms + 500), BODY.even(), rect(c.right - 105.0, y, 59.6, 55.4), quiet, Align::Right); }

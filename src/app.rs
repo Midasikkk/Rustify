@@ -45,6 +45,7 @@ mod line;
 mod paint;
 mod social;
 mod meaning;
+mod counting;
 mod sleep;
 mod soft;
 mod start;
@@ -77,6 +78,7 @@ const WHEEL: f32 = 91.0; // units for one step of the wheel, as in Chromium
 type Reply<T> = std::result::Result<T, ApiError>;
 
 pub struct App {
+    spell: Option<crate::stats::Spell>, // the song that is being listened to
     worn_out: bool, // the translator has said that it is enough for today
     thumbs: Option<crate::thumbs::Thumbs>, pub button: u32, // the buttons on the taskbar; the message that the window has got its place there
     pub window: HWND, pub hidden: bool, pub taskbar: u32, /* in the tray; the message that the taskbar was made anew */ assets: Assets, pub layers: Layers, theme: Theme, pub state: State, zoom: f32, pub dirty: bool,
@@ -122,11 +124,13 @@ impl App {
         state.mouse = (-1.0, -1.0);
         let device = std::fs::read_to_string(folder.join("soloist/data/.device_id")).unwrap_or_default().trim().to_string();
         let now = Instant::now();
-        let mut app = App { worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
+        let mut app = App { spell: None, worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
             scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
         app.side_to = app.state.side_scroll;
+        let folder = app.store.folder.clone();
+        app.writer.run(move || crate::stats::load(&folder));
         if live { app.begin(); }
         #[cfg(feature = "demo")]
         if !live && crate::friends::server().is_some() { app.state.circle = Circle::default(); app.own = app.store.read("own", "files").unwrap_or_default(); app.begin_friends(); }
@@ -731,6 +735,7 @@ impl App {
         }
         let Some(track) = self.state.now.track.clone() else { return };
         self.hear(&track);
+        self.count(&track, at);
         if self.leap(at, track.ms) || self.song_ends(at, track.ms) { return; }
         if let Some(file) = &self.file && self.state.now.playing {
             if let Some(ms) = file.position() && ms.abs_diff(at) > 200 { self.state.now.position = Position { ms, at: self.state.now_ms, moving: true }; }
@@ -901,6 +906,7 @@ impl App {
                     if !cards.is_empty() { self.state.shelves.renewed = mixes::today(); }
                     self.store.keep("lists", "shelves", &self.state.shelves);
                 }
+                Event::Counted(span, all) => if span == self.state.counted_span { self.state.counted = Some(all); },
                 Event::Released(Err(_)) => {} // tomorrow, or with the next start
                 Event::Released(Ok(cards)) => { (self.state.shelves.released, self.state.shelves.asked) = (cards, mixes::today()); self.store.keep("lists", "shelves", &self.state.shelves); }
                 Event::ReleaseIs(old, Ok(Some(uri))) => {
@@ -1689,7 +1695,7 @@ impl App {
                 self.ask_shelves();
                 if self.fetched.get("home").is_none_or(|t| t.elapsed() > Duration::from_secs(300)) { self.fetched.insert("home".into(), Instant::now()); if !self.state.cards.is_empty() { self.ask(|api| api.playlists(), Event::Playlists); self.ask_recent(); } }
             },
-            Page::Profile => if self.state.signed_in { self.ask_profile(); },
+            Page::Profile => { self.sum_up(); if self.state.signed_in { self.ask_profile(); } }
             Page::Artist(uri) if self.fetched.get(uri).is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) => { let (uri, name) = (uri.clone(), uri.clone()); self.fetched.insert(uri.clone(), Instant::now()); self.ask(move |api| api.artist(&uri), move |a| Event::Artist(name, a)); }
             _ => {}
         }
@@ -2031,6 +2037,8 @@ impl App {
             Action::Older(uri) => if let Some(list) = self.state.lists.get(&uri).cloned() { self.ask(move |api| api.older(&list), move |answer| Event::List(uri, 0, answer)); },
             Action::UnderMenu => self.under_menu(),
             Action::Under(meaning) => self.switch_under(meaning),
+            Action::Counted(span) => { self.state.counted_span = span; self.sum_up(); }
+            Action::Again(n) => if let Some((track, _)) = self.state.counted.as_ref().and_then(|c| c.tracks.get(n)).cloned() { self.start(track.album.uri.clone(), Some(track.uri), 0); },
             Action::SleepMenu => self.sleep_menu(),
             Action::Sleep(minutes) => self.sleep(minutes),
             Action::SleepSong => self.sleep_song(),
@@ -2453,6 +2461,7 @@ impl App {
         self.sound.as_ref()?;
         if std::mem::take(&mut self.hidden) { crate::tray::hide(self.window); }
         self.keep_last();
+        self.count_up();
         self.all_told();
         self.file = None;
         unsafe {

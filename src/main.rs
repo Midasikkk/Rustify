@@ -26,6 +26,7 @@ mod pulse;
 mod setup;
 mod sky_layer;
 mod soloist;
+mod stats;
 mod stage;
 mod store;
 mod surface;

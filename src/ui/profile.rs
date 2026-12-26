@@ -12,6 +12,7 @@ pub fn draw(ui: &Ui) {
     flow(ui, |f| {
         head(f, own.len());
         if s.circle.there { circle(f); }
+        counted(f);
         if s.shelves.closed { closed(f); } else {
             let tops = s.tops[s.span].as_ref();
             spans(f, tr!("Любимые исполнители", "Top artists"));
@@ -50,15 +51,67 @@ fn head(f: &mut Flow, playlists: usize) {
     f.y += 128.0;
 }
 
+/// How much was listened to in this Rustify, and what most.
+fn counted(f: &mut Flow) {
+    let (ui, d, c) = (f.ui, f.ui.d, columns(f.ui.s));
+    let Some(all) = &ui.s.counted else { return };
+    pills(f, tr!("Статистика", "Statistics"), 4, ui.s.counted_span, crate::stats::span_words, Action::Counted);
+    if all.ms == 0 { return f.note(tr!("Здесь появится, сколько и что ты слушаешь в Rustify", "How much and what you play in Rustify will appear here")); }
+    let minutes = all.ms / 60_000;
+    let long = if minutes >= 60 { trf!("{} ч {} мин", "{} hr {} min", minutes / 60, minutes % 60) } else { trf!("{} мин", "{} min", minutes) };
+    let wide = c.right - c.left;
+    if f.sees(100.0) {
+        d.text(&long, style(Face::Heavy, 32), rect(c.left, f.y, wide / 2.0, 42.0), ui.text());
+        d.text(&format!("{} • {}", many(all.plays, ["прослушивание", "прослушивания", "прослушиваний"], ["play", "plays"]), tracks(all.songs)), BODY, rect(c.left, f.y + 46.0, wide / 2.0, 20.0), ui.dim());
+        let (count, most, left) = (all.bars.len() as f32, *all.bars.iter().max().unwrap_or(&1) as f32, c.left + wide / 2.0 + 12.0);
+        let step = (c.right - left) / count;
+        let thick = (step * 0.7).min(22.0);
+        for (n, ms) in all.bars.iter().enumerate() {
+            let high = 3.0 + 65.0 * *ms as f32 / most.max(1.0);
+            d.fill(rect(left + n as f32 * step + (step - thick) / 2.0, f.y + 72.0 - high, thick, high), thick.min(high).min(8.0) / 2.0, if *ms == 0 { ui.text().fade(0.12) } else { ui.accent() });
+        }
+    }
+    f.y += 96.0;
+    // the songs left, the artists right
+    let half = (wide - 24.0) / 2.0;
+    let count = |x: f32, y: f32, n: u32| d.text_at(&n.to_string(), BODY.even(), rect(x + half - 44.0, y, 40.0, 48.0), ui.dim(), Align::Right);
+    d.text(tr!("Треки", "Songs"), BODY_BOLD, rect(c.left, f.y, half, 20.0), ui.dim());
+    d.text(tr!("Исполнители", "Artists"), BODY_BOLD, rect(c.left + half + 24.0, f.y, half, 20.0), ui.dim());
+    f.y += 26.0;
+    for n in 0..all.tracks.len().max(all.artists.len()) {
+        if f.sees(48.0) {
+            if let Some((track, plays)) = all.tracks.get(n) {
+                let action = Action::Again(n);
+                let on = ui.on(&action);
+                if on > 0.0 { d.fill(rect(c.left - 6.0, f.y, half + 6.0, 48.0), 8.0, Color(ui.t.row, 0.16 * on)); }
+                ui.cover(&track.cover, rect(c.left, f.y + 5.0, 38.0, 38.0), 4.0);
+                d.text(&track.name, BODY, rect(c.left + 48.0, f.y + 5.0, half - 94.0, 20.0), ui.text());
+                d.text(&track.artist_names(), SMALL, rect(c.left + 48.0, f.y + 24.0, half - 94.0, 18.0), ui.dim());
+                count(c.left, f.y, *plays);
+                ui.hit(rect(c.left - 6.0, f.y, half + 6.0, 48.0).cut(f.seen), action);
+            }
+            if let Some((name, plays)) = all.artists.get(n) {
+                let x = c.left + half + 24.0;
+                d.text(&format!("{}", n + 1), BODY.even(), rect(x, f.y, 20.0, 48.0), ui.dim());
+                d.text(name, BODY, rect(x + 24.0, f.y, half - 70.0, 48.0), ui.text());
+                count(x, f.y, *plays);
+            }
+        }
+        f.y += 48.0;
+    }
+    f.y += 24.0;
+}
+
 /// A headline, and beside it the spans of time; below it when there is no room.
-fn spans(f: &mut Flow, words: &str) {
+fn spans(f: &mut Flow, words: &str) { pills(f, words, 3, f.ui.s.span, span_words, Action::Span) }
+fn pills(f: &mut Flow, words: &str, count: usize, chosen: usize, span_words: fn(usize) -> &'static str, action: fn(usize) -> Action) {
     let (ui, d, c) = (f.ui, f.ui.d, columns(f.ui.s));
     let wide = |n: usize| d.width(span_words(n), BODY) + 24.0;
-    let all = (0..3).map(wide).sum::<f32>() + 14.0;
+    let all = (0..count).map(wide).sum::<f32>() + 7.0 * (count - 1) as f32;
     let beside = c.left + d.width(words, HEAD) + 16.0 + all <= c.right;
     let (mut x, y) = if beside { (c.right - all, f.y + 1.0) } else { (c.left, f.y + 42.0) };
-    for n in 0..3 {
-        let (area, open, action) = (rect(x, y, wide(n), 32.0), ui.s.span == n, Action::Span(n));
+    for n in 0..count {
+        let (area, open, action) = (rect(x, y, wide(n), 32.0), chosen == n, action(n));
         d.fill(area, 16.0, if open { ui.accent() } else { ui.text().fade(0.1) });
         if open { ui.bright_glass(area, 16.0, &action); } else { ui.glass(area, 16.0, &action); }
         d.text_at(span_words(n), BODY, area, if open { BLACK } else { ui.text() }, Align::Center);
