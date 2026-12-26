@@ -90,7 +90,7 @@ pub struct App {
     asked: usize, fetched: HashMap<String, Instant>, disc: Disc, lights: HashMap<String, Color>, light: Option<Color>, late: Option<(String, Instant)>, unseen: bool, side_height: f32, page_height: f32, bars: Option<((f32, f32), Rect)>, seen: Option<Seen>, toward: f32, backward: bool,
     scroll_to: f32, side_to: f32, frame: Instant, touched: Option<Instant>, glowing: bool, second: u32,
     pressed: Option<Action>, drag: Option<Bar>, ours: Option<String>, stale: Option<String>, next_waits: bool, start_uri: Option<String>, started: Instant, begin: u32, ignored: Option<Box<Playback>>, last_kept: Instant, loud: Instant,
-    full: Option<window::Stand>, before_mini: Option<window::Stand>, mute: Option<u8>, still: Option<Instant>, measured: Instant, frozen: Option<(Position, Position)>, waits: bool, resume: Option<(String, u32)>, flow: u32, // how long the songs flow into each other, as it is set in the account
+    full: Option<window::Stand>, before_mini: Option<window::Stand>, mute: Option<u8>, still: Option<Instant>, measured: Instant, frozen: Option<(Position, Position)>, waits: bool, resume: Option<(String, u32)>, sets: u32, /* how often Soloist was started anew for a setting */ flow: u32, // how long the songs flow into each other, as it is set in the account
     panel: Option<Panel>, discord: Discord, offline: bool, gave_up: bool, changed: Vec<String>, liked_name: String, liked: Option<(Instant, Option<HashSet<String>>)>,
     file: Option<FileSound>, file_number: usize, faded: bool,
     glass: [Vec<Rect>; 2], gleam: bool, // where the light follows the mouse, in the window and on the sheets; whether the mouse has moved there
@@ -127,7 +127,7 @@ impl App {
         let now = Instant::now();
         let mut app = App { spell: None, pair: Default::default(), worn_out: false, thumbs: None, button: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) }, window, hidden: false, helping: false, beside: None, led: false, taskbar: unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) }, assets, layers, theme: Theme { stars: !std::env::args().any(|a| a == "--no-stars"), ..Theme::default() }, state, zoom: ui::ZOOM, dirty: true, inbox, post, files: Pool::new(6, true), net: Pool::new(3, false), writer: Pool::new(1, false), sharing: None, showing: false, row_told: None, rowing: false, row_wait: None, carrying: false, todo: false, ids: HashMap::new(), wanted_file: None, carried: None, elsewhere: None, social: Pool::new(1, false), friends_key: String::new(), told: None, telling: false, watching: None, edits: HashMap::new(), player: Pool::new(1, false), wish: Arc::default(), louder: Arc::default(), left: vec![], checks: Arc::default(), checked: now, sure: None, begun: false, play_when: None, taken: String::new(), agent: crate::web_api::agent(), demo: picture,
             folder, store, settings, api, sound: None, device, active: false, asked: 0, fetched: HashMap::new(), disc: Disc::default(), lights: HashMap::new(), light: None, late: None, unseen: false, side_height: 0.0, page_height: 0.0, bars: None, seen: None, toward: 1.0, backward: false,
-            scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, flow: 0, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
+            scroll_to: 0.0, side_to: 0.0, frame: now, touched: None, glowing: false, second: 0, pressed: None, drag: None, ours: None, stale: None, next_waits: false, start_uri: None, started: now, begin: 0, ignored: None, last_kept: now, loud: now, full: None, before_mini: None, mute: None, still: None, measured: now, frozen: None, waits: false, resume: None, sets: 0, flow: 0, panel: None, discord: Discord::default(), offline: false, gave_up: false, changed: vec![], liked_name: String::new(), liked: None, file: None, file_number: 0, faded: false, glass: Default::default(), gleam: false, fields: vec![], selecting: false, doubled: None, caret: None, in_front: false, before: None, trial: None, grab: None, grip: None, marked: None, ear: None, parts_known: false, wave_known: false, trail: vec![], own: Own::default(),
             below: (0, 0), over: false, view: (false, false), awake: false, fade: None, past: vec![], anchor: None, held: None, done: vec![], pending: None, pulse: None, looked: None };
         app.side_to = app.state.side_scroll;
         let folder = app.store.folder.clone();
@@ -168,6 +168,7 @@ impl App {
         self.show(self.settings.first_page());
         if self.state.signed_in { self.account(); }
         let post = self.post.clone();
+        self.state.setup.autoplay = self.settings.autoplay;
         self.sound = Some(Sound::start(self.folder.join("soloist"), self.settings.sound(), move |heard| post.send(Event::Sound(heard))));
         self.state.no_key = !crate::soloist::has_key(&self.folder.join("soloist"));
         self.state.first = self.state.no_key;
@@ -753,6 +754,22 @@ impl App {
         // the list is shown in another order than Spotify's: the next song goes to the queue shortly before the end
         let left = track.ms.saturating_sub(at);
         if self.fade.is_none() && !(self.flow..self.flow + 1800).contains(&left) { self.unfade(); }
+        // the order is over: the mix is made in time and begins before Soloist takes a song of its own
+        if track.ms > 0 && left < self.flow + 15_000 && self.ends_here() && let Some(mix) = self.next_mix() {
+            let today = self.state.lists.get(&mix).is_some_and(|l| l.snapshot == mixes::today());
+            if !today && self.fetched.get(&mix).is_none_or(|t| t.elapsed() > Duration::from_secs(60)) { return self.refresh(&mix); }
+            if left < self.flow + 300 {
+                if today { return self.play_list(&mix); }
+                self.send(Command::Pause);
+                self.stop_clock();
+                return self.play_when = Some(mix); // it plays when it is there
+            }
+            if left < self.flow + 1800 {
+                (self.faded, self.loud) = (true, Instant::now());
+                self.send(Command::Volume((self.settings.volume as u32 * (left - self.flow - 300) / 1500) as u8));
+            }
+            return;
+        }
         if track.ms > 0 && left < self.flow + 7000 && self.state.now.repeat != Repeat::Track && self.ours.is_none() && self.queued_by_user().is_none() && let Some(next) = self.next_ours() {
             if !next.local { return self.queue_ours(&next.uri); }
             // a file follows: the song fades out before Spotify can let its own next one flow in
@@ -1213,9 +1230,13 @@ impl App {
         if other && self.state.with.is_none() && self.state.position() + 10_000 > current.map_or(0, |c| c.ms) && self.queued_by_user().is_none() && self.state.now.repeat != Repeat::Track
             && let Some(next) = self.next_ours().filter(|t| t.local) { return self.start(self.state.now.context.clone(), Some(next.uri), 0); }
         match heard {
-            Heard::Ready => {
+            Heard::Ready(sets) => {
                 self.flow = crate::account::read(&self.folder.join("soloist")).flow;
-                if let Some((uri, ms)) = self.resume.take() { self.start(self.state.now.context.clone(), Some(uri), ms); }
+                if sets == self.sets && let Some((uri, ms)) = self.resume.take() { // else another restart follows at once
+                    let led = std::mem::replace(&mut self.pair.led, true); // listening together goes on
+                    self.start(self.state.now.context.clone(), Some(uri), ms);
+                    self.pair.led = led;
+                }
             }
             Heard::Auth { signed_in, active } => {
                 self.set_active(active);
@@ -1426,13 +1447,23 @@ impl App {
     fn next_in_order(&self, back: bool) -> Option<Track> { self.in_order(back, 1).pop() }
     /// The song at the head of the queue, if the user has put it there.
     fn queued_by_user(&self) -> Option<&Track> { self.state.queue.iter().find(|q| q.1 && Some(&q.0.uri) != self.stale.as_ref()).map(|q| &q.0).filter(|t| Some(&t.uri) != self.ours.as_ref()) }
+    /// The last song of the order that the client chooses itself plays, and a mix is to follow it.
+    fn ends_here(&self) -> bool {
+        let now = &self.state.now;
+        self.settings.autoplay && now.repeat == Repeat::Off && self.state.away.is_none() && self.state.with.is_none() && !self.pair.led && self.state.line.is_empty() && self.queued_by_user().is_none()
+            && self.playing_list().is_some_and(|(list, order)| self.state.orders(list, order) && list.tracks.iter().any(|t| t.uri == self.state.left_at) && self.state.in_order(list, order, false, 1).is_empty())
+    }
+    /// The mix by the artist of the song that plays; none after an episode.
+    fn next_mix(&self) -> Option<String> {
+        let track = self.state.now.track.as_ref().filter(|t| !t.uri.starts_with("spotify:episode:"))?;
+        Some(format!("{}{}", mixes::MIX, track.artists.first()?.uri.strip_prefix("spotify:artist:")?))
+    }
     /// The mix that follows, if Soloist has stopped because the last song is over.
     fn after_the_end(&self) -> Option<String> {
         let (now, length) = (&self.state.now, self.state.length());
         let over = self.settings.autoplay && self.active && now.playing && now.repeat == Repeat::Off && self.start_uri.is_none() && self.state.next.is_none()
             && self.state.away.is_none() && self.state.with.is_none() && !self.pair.led && length > 0 && self.state.position() + 5000 >= length;
-        let track = now.track.as_ref().filter(|t| over && !t.uri.starts_with("spotify:episode:"))?;
-        Some(format!("{}{}", mixes::MIX, track.artists.first()?.uri.strip_prefix("spotify:artist:")?))
+        self.next_mix().filter(|_| over)
     }
 
     fn queue_ours(&mut self, uri: &str) {
@@ -1457,7 +1488,9 @@ impl App {
         self.state.before = self.in_order(true, 5);
         if self.state.before.is_empty() { self.state.before = self.trail.iter().rev().take(5).cloned().collect(); }
         self.state.prev = self.state.before.first().cloned();
-        self.state.next = if self.state.now.repeat == Repeat::Track { self.state.now.track.clone() } else { self.queued_by_user().cloned().or_else(|| self.next_ours()).or_else(|| queue.first().map(|q| q.0.clone())) };
+        let ends = self.ends_here();
+        if ends { self.state.upcoming.retain(|q| q.1); }
+        self.state.next = if self.state.now.repeat == Repeat::Track { self.state.now.track.clone() } else { self.queued_by_user().cloned().or_else(|| self.next_ours()).or_else(|| queue.first().filter(|_| !ends).map(|q| q.0.clone())) };
         self.fetch_next();
     }
 
@@ -1472,6 +1505,7 @@ impl App {
     /// Starts a song in its list, on the device that plays now or else on this computer.
     fn start(&mut self, mut context: String, uri: Option<String>, mut ms: u32) {
         self.alone();
+        self.play_when = None;
         // an episode goes on where it was left
         if ms == 0 && let Some(place) = uri.as_ref().filter(|u| u.starts_with("spotify:episode:")).and_then(|u| self.known(u)).map(|t| self.state.place_of(t)) && place != OVER { ms = place; }
         // songs that were started by hand are in a list that lives only as long as they play: then a playlist with this song goes on
@@ -1559,7 +1593,7 @@ impl App {
         // rows of the search and of the home page: this one and the ones below it
         let (top, recent) = self.state.tables();
         let (all, n) = if self.state.page == Page::Search { (&self.state.found.tracks[..], n) } else if n < top.len() { (top, n) } else { (recent, n - top.len()) };
-        self.file = None;
+        (self.file, self.play_when) = (None, None);
         let uris: Vec<String> = all[n..].iter().filter(|t| t.playable && !t.local).map(|t| t.uri.clone()).collect();
         self.unsoften();
         self.leave_song();
@@ -1646,6 +1680,7 @@ impl App {
             self.toward = -1.0;
             return match self.next_in_order(true) { Some(track) => self.start(self.state.now.context.clone(), Some(track.uri), 0), None => { self.file = None; self.send(Command::Previous) } };
         }
+        if self.ends_here() && let Some(mix) = self.next_mix() { self.file = None; return self.play_list(&mix); }
         let next = if self.ours.is_none() && self.queued_by_user().is_none() { self.next_ours() } else { None };
         if let Some(next) = next.as_ref().filter(|t| t.local || self.file.is_some()) { return self.start(self.state.now.context.clone(), Some(next.uri.clone()), 0); }
         if self.file.is_some() && self.queued_by_user().is_none() { // the shuffle: Spotify does not know where the file was
@@ -2261,7 +2296,7 @@ impl App {
             Action::Output(id) => if id != self.settings.device { self.settings.device = id; self.restart_sound(None); },
             Action::Exclusive => { self.settings.exclusive ^= true; self.restart_sound(None); }
             Action::CacheSize(gb) => if gb != self.settings.cache_gb { self.settings.cache_gb = gb; self.restart_sound(None); },
-            Action::Autoplay => { self.settings.autoplay ^= true; self.state.setup.autoplay = self.settings.autoplay; self.keep_settings(); }
+            Action::Autoplay => { self.settings.autoplay ^= true; self.state.setup.autoplay = self.settings.autoplay; self.keep_settings(); self.find_next(); }
             Action::Gapless => self.restart_sound(Some(crate::account::Follow { flow: self.flow, gapless: !self.state.setup.gapless })),
             Action::StartWith(start) => self.start_with(start),
             Action::PickStart => (self.state.picking, self.state.pick_at) = (true, None),

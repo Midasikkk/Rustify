@@ -565,7 +565,7 @@ impl State {
     pub fn in_order(&self, list: &List, sort: impl Into<Sort>, back: bool, count: usize) -> Vec<Track> {
         let sort = sort.into();
         let mixed = !self.mix.is_empty() && self.mix_of.0 == list.uri;
-        if !mixed && (self.now.shuffle || sort.by == Order::Own && !crate::mixes::is_shown_otherwise(&list.uri) && !list.tracks.iter().any(|t| t.local && self.can_play(t))) { return vec![]; }
+        if !self.orders(list, sort) { return vec![]; }
         let rows = if mixed {
             let places: HashMap<&str, usize> = list.tracks.iter().enumerate().map(|(n, t)| (t.uri.as_str(), n)).collect();
             self.mix.iter().filter_map(|u| places.get(u.as_str()).copied()).collect()
@@ -573,7 +573,13 @@ impl State {
         let row = |uri: &str| rows.iter().position(|n| list.tracks[*n].uri == uri);
         let Some(at) = row(&self.left_at) else { return vec![] };
         let between = self.now.track.as_ref().is_some_and(|t| t.uri != self.left_at); // then the way back leads to the song before it
-        (if back && between { 0 } else { 1 }..rows.len()).map(|i| &list.tracks[rows[(if back { at + rows.len() - i } else { at + i }) % rows.len()]]).filter(|t| self.can_play(t)).take(count).cloned().collect()
+        let end = if !back && self.now.repeat == Repeat::Off && self.setup.autoplay { rows.len() - at } else { rows.len() }; // a mix follows the last song, not the first one again
+        (if back && between { 0 } else { 1 }..end).map(|i| &list.tracks[rows[(if back { at + rows.len() - i } else { at + i }) % rows.len()]]).filter(|t| self.can_play(t)).take(count).cloned().collect()
+    }
+    /// Whether the client says what comes, and not Spotify itself.
+    pub fn orders(&self, list: &List, sort: impl Into<Sort>) -> bool {
+        let mixed = !self.mix.is_empty() && self.mix_of.0 == list.uri;
+        mixed || !self.now.shuffle && (sort.into().by != Order::Own || crate::mixes::is_shown_otherwise(&list.uri) || list.tracks.iter().any(|t| t.local && self.can_play(t)))
     }
     pub fn position(&self) -> u32 {
         self.now.position.now(self.now_ms, self.now.track.as_ref().map_or(0, |t| t.ms))
@@ -765,6 +771,20 @@ mod tests {
         let ago = |date| ago(date, now, false);
         assert_eq!([ago("2026-12-23T16:38:00Z"), ago("2026-12-23T15:38:00Z"), ago("2026-12-21T10:00:00Z"), ago("2026-12-09T10:00:00Z"), ago("2026-12-16T10:00:00Z"), ago("2024-02-29T10:00:00Z")], ["только что", "1 час назад", "2 дня назад", "2 недели назад", "1 неделю назад", "29 февр. 2024 г."]);
         assert_eq!([ago("9"), ago(""), day("2024"), day("2024-05-03"), day("")], ["только что", "", "2024", "3 мая 2024 г.", ""]);
+    }
+
+    #[test]
+    fn the_end_is_the_end_when_a_mix_follows() {
+        let t = |uri: &str| Track { uri: uri.into(), playable: true, ..Default::default() };
+        let list = List { uri: "l".into(), tracks: ["a", "b", "c"].map(t).into(), ..Default::default() };
+        let mut state = State { left_at: "c".into(), mix: ["a", "b", "c"].map(String::from).into(), mix_of: ("l".into(), true), ..Default::default() };
+        assert_eq!(state.in_order(&list, Order::Own, false, 9).len(), 2, "without autoplay it begins again");
+        state.setup.autoplay = true;
+        assert!(state.orders(&list, Order::Own) && state.in_order(&list, Order::Own, false, 9).is_empty());
+        state.left_at = "a".into();
+        assert_eq!(state.in_order(&list, Order::Own, false, 9).len(), 2, "no wrap, but all that is left");
+        (state.left_at, state.now.repeat) = ("c".into(), Repeat::Context);
+        assert_eq!(state.in_order(&list, Order::Own, false, 9).len(), 2);
     }
 
     #[test]

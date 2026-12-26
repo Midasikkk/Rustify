@@ -97,9 +97,11 @@ impl App {
     /// What the page with the settings has to know.
     /// Soloist is started anew with the settings as they are now; `follow` changes those of the account.
     pub(super) fn restart_sound(&mut self, follow: Option<crate::account::Follow>) {
+        let pause = self.active; // the phone is not to be paused
         self.before_restart();
+        self.sets += 1;
         if let Some(follow) = follow { (self.flow, self.state.setup.follow_flow, self.state.setup.gapless) = (follow.flow, follow.flow, follow.gapless); }
-        if let Some(sound) = &self.sound { sound.set(self.settings.sound(), follow); }
+        if let Some(sound) = &self.sound { sound.set(self.settings.sound(), follow, pause); }
         self.say(tr!("Перезапускаю звук", "Restarting the sound"));
     }
 
@@ -122,6 +124,7 @@ impl App {
         (setup.level, setup.device, setup.exclusive, setup.cache_gb) = (self.settings.level, self.settings.device.clone(), self.settings.exclusive, self.settings.cache_gb);
         let follow = crate::account::read(&self.folder.join("soloist"));
         (setup.follow_flow, setup.gapless, setup.devices) = (follow.flow, follow.gapless, crate::listen::outputs());
+        self.flow = follow.flow; // it may have been changed on another device
         setup.autoplay = self.settings.autoplay;
         (setup.quality, setup.normalize, setup.fade, setup.keys, setup.theme, setup.themes, setup.autostart, setup.tray, setup.discord_all, setup.start) = (self.settings.quality, self.settings.normalize, self.settings.fade, self.settings.keys, self.settings.theme.clone(), themes, system::autostart(None), self.settings.tray, self.settings.discord_all, self.settings.start.clone());
         self.dirty = true;

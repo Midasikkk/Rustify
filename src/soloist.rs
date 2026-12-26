@@ -48,7 +48,7 @@ pub struct Playback { pub playing: bool, pub track: Option<Track>, pub context: 
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
-    Ready, Auth { signed_in: bool, active: bool }, Playback(Box<Playback>), Playing(bool), Track(Box<Track>), Context(String), Position(Position), Options(bool, Repeat), Volume(u8), Active(bool),
+    Ready(u32), Auth { signed_in: bool, active: bool }, Playback(Box<Playback>), Playing(bool), Track(Box<Track>), Context(String), Position(Position), Options(bool, Repeat), Volume(u8), Active(bool),
     /// What comes next, and whether the user has put it there.
     Queue(Vec<(Track, bool)>),
     Error(String), Stopped, GaveUp,
@@ -203,7 +203,7 @@ fn renew(folder: &Path) {
     match renewal(days) { Renewal::NotYet => {} Renewal::ForNextStart => { std::thread::spawn(look); } Renewal::Now => look() }
 }
 
-enum Order { Send(Command), Lost(usize), Set(Options, Option<Follow>), Key(String), Quit(Sender<()>) }
+enum Order { Send(Command), Lost(usize), Set(Options, Option<Follow>, bool), Key(String), Quit(Sender<()>) }
 
 pub struct Sound(Sender<Order>);
 
@@ -216,7 +216,7 @@ impl Sound {
     }
     pub fn send(&self, command: Command) { let _ = self.0.send(Order::Send(command)); }
     /// Restarts Soloist with other settings; `follow` is written for the account on the way.
-    pub fn set(&self, options: Options, follow: Option<Follow>) { let _ = self.0.send(Order::Set(options, follow)); }
+    pub fn set(&self, options: Options, follow: Option<Follow>, pause: bool) { let _ = self.0.send(Order::Set(options, follow, pause)); }
     /// Gives Soloist its key; an empty one takes the key away.
     pub fn key(&self, key: String) { let _ = self.0.send(Order::Key(key)); }
     /// Pauses, waits until the songs are safe in the cache, and ends Soloist.
@@ -254,13 +254,13 @@ fn keep_key(folder: &Path, key: &str) -> std::result::Result<(), String> {
 fn run(folder: &Path, mut options: Options, inbox: Receiver<Order>, own: Sender<Order>, tell: impl Fn(Heard) + Send + Clone + 'static) {
     let _ = std::fs::create_dir_all(folder);
     renew(folder);
-    let (mut round, mut failures, mut follow) = (0, 0, None);
+    let (mut round, mut failures, mut follow, mut sets) = (0, 0, None, 0);
     loop {
         while !has_key(folder) {
             match inbox.recv() {
                 Ok(Order::Key(key)) if !key.is_empty() => tell(Heard::Key(keep_key(folder, &key))),
                 Ok(Order::Quit(done)) => { let _ = done.send(()); return; }
-                Ok(Order::Set(new, then)) => (options, follow) = (new, then),
+                Ok(Order::Set(new, then, _)) => (options, follow, sets) = (new, then.or(follow), sets + 1),
                 Ok(_) => {}
                 Err(_) => return,
             }
@@ -277,15 +277,15 @@ fn run(folder: &Path, mut options: Options, inbox: Receiver<Order>, own: Sender<
                     let _ = own.send(Order::Lost(round));
                 });
             }
-            tell(Heard::Ready);
+            tell(Heard::Ready(sets));
             loop {
                 match inbox.recv() {
                     Ok(Order::Send(command)) => for m in command.messages() { let _ = socket.send(Message::text(m)); },
                     Ok(Order::Lost(which)) if which == round => break,
                     Ok(Order::Lost(_)) => {}
-                    Ok(Order::Set(new, then)) => { (options, follow) = (new, then); again = true; finish(folder, &mut socket); break; }
+                    Ok(Order::Set(new, then, pause)) => { (options, follow, sets) = (new, then.or(follow), sets + 1); again = true; finish(folder, &mut socket, pause); break; }
                     Ok(Order::Key(_)) => { let _ = (child.kill(), child.wait(), std::fs::remove_file(key_file(folder))); again = true; break; }
-                    Ok(Order::Quit(done)) => { finish(folder, &mut socket); let _ = (child.kill(), child.wait(), done.send(())); return; }
+                    Ok(Order::Quit(done)) => { finish(folder, &mut socket, true); let _ = (child.kill(), child.wait(), done.send(())); return; }
                     Err(_) => { let _ = child.kill(); return; }
                 }
             }
@@ -300,7 +300,10 @@ fn run(folder: &Path, mut options: Options, inbox: Receiver<Order>, own: Sender<
         while let Ok(order) = inbox.recv_timeout(end.saturating_duration_since(Instant::now())) {
             match order {
                 Order::Quit(done) => { let _ = done.send(()); return; }
-                Order::Set(new, then) => (options, follow) = (new, then),
+                Order::Set(new, then, _) => {
+                    (options, follow, sets) = (new, then.or(follow), sets + 1);
+                    if delay.is_none() { failures = 0; break; } // another setting may be what helps
+                }
                 Order::Send(_) if delay.is_none() => { failures = 0; break; } // the user presses a button: one more try
                 _ => {}
             }
@@ -322,8 +325,8 @@ fn cache_times(folder: &Path) -> (SystemTime, SystemTime) {
     (time(&folder.join("data/cache/Storage/index.dat")), newest)
 }
 
-fn finish(folder: &Path, socket: &mut WebSocket<std::net::TcpStream>) {
-    for m in Command::Pause.messages() { let _ = socket.send(Message::text(m)); }
+fn finish(folder: &Path, socket: &mut WebSocket<std::net::TcpStream>, pause: bool) {
+    for m in pause.then(|| Command::Pause.messages()).into_iter().flatten() { let _ = socket.send(Message::text(m)); }
     let begin = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(300));
