@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
 macro_rules! theme { ($name:literal) => { ($name, include_str!(concat!("../themes/", $name, ".ini"))) } }
-const THEMES: [(&str, &str); 7] = [theme!("Звёздная ночь"), theme!("Cotton-candy"), theme!("Forest"), theme!("Galaxy"), theme!("Orange"), theme!("Sky"), theme!("Sunrise")];
+const THEMES: [(&str, &str); 8] = [theme!("Звёздная ночь"), theme!("Cotton-candy"), theme!("Forest"), theme!("Galaxy"), theme!("Orange"), theme!("Sky"), theme!("Sunrise"), theme!("Violet")];
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// The folder that has the program, its themes and its data: next to the program, or above it while it is being built.
