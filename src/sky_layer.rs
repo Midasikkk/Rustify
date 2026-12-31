@@ -17,7 +17,7 @@ const PLANNED: f64 = 75.0; // seconds that are told in advance
 const HEAD: i32 = 22; // pixels around the head of a shooting star
 const TAIL: i32 = 236; // pixels that the tail goes up and to the right
 pub const CHANGE: f32 = 0.7; // seconds from one theme to another
-const ROOM: i32 = 10_000; // pixels of the monitor for one flake of snow
+const ROOM: i32 = 25_000; // pixels of the monitor for one flake of snow
 const FLAKES: i32 = 400; // never more than this many
 const FLAKE: [(i32, f32, f64); 3] = [(2, 0.55, 24.0), (3, 0.75, 17.0), (5, 0.9, 12.0)]; // far to near: radius, light, seconds down the monitor
 
